@@ -50,3 +50,5 @@ replay_pid*
 ### Local env ###
 .env
 /.gitmessage.txt
+AGENTS.md
+project-docs/
