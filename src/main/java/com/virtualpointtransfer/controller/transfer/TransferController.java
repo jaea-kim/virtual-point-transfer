@@ -4,9 +4,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.virtualpointtransfer.auth.AuthenticatedUserResolver;
 import com.virtualpointtransfer.dto.transfer.TransferRequest;
 import com.virtualpointtransfer.dto.transfer.TransferResponse;
 import com.virtualpointtransfer.service.transfer.TransferResult;
@@ -21,12 +23,16 @@ import lombok.RequiredArgsConstructor;
 @RequiredArgsConstructor
 public class TransferController {
 
+    private final AuthenticatedUserResolver authenticatedUserResolver;
     private final TransferService transferService;
 
     @PostMapping
     public ResponseEntity<TransferResponse> transfer(
+            @RequestHeader(value = "X-USER-ID", required = false) String xUserId,
             @Valid @RequestBody TransferRequest request
     ) {
+        Long senderUserId = authenticatedUserResolver.resolveAuthenticatedUserId(xUserId);
+
         TransferResult result = transferService.transfer(senderUserId, request.receiverUserId(),
                 request.amount(), validatedIdempotencyKey);
 
