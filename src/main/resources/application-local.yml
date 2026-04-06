@@ -1,0 +1,13 @@
+spring:
+  config:
+    activate:
+      on-profile: local
+  # Local development only
+  datasource:
+    url: jdbc:mysql://localhost:3306/virtual_point_transfer?serverTimezone=Asia/Seoul&characterEncoding=UTF-8
+    username:
+    password:
+
+  jpa:
+    hibernate:
+      ddl-auto: none
