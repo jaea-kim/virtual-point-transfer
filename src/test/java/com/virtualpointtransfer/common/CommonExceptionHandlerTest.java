@@ -12,11 +12,16 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 
 class CommonExceptionHandlerTest {
 
@@ -24,8 +29,12 @@ class CommonExceptionHandlerTest {
 
     @BeforeEach
     void setUp() {
+        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
+        validator.afterPropertiesSet();
+
         mockMvc = MockMvcBuilders.standaloneSetup(new ExceptionTriggerController())
                 .setControllerAdvice(new CommonExceptionHandler())
+                .setValidator(validator)
                 .build();
     }
 
@@ -70,6 +79,28 @@ class CommonExceptionHandlerTest {
     }
 
     @Test
+    void returnsInvalidRequestWhenRequiredRequestBodyFieldIsMissing() throws Exception {
+        mockMvc.perform(post("/test/validated-request-body")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":1000}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+    }
+
+    @Test
+    void returnsInvalidRequestWhenAmountIsNotPositive() throws Exception {
+        mockMvc.perform(post("/test/validated-request-body")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"receiverUserId\":2,\"amount\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+    }
+
+    @Test
     void returnsInvalidRequestWhenRequiredRequestParameterIsMissing() throws Exception {
         mockMvc.perform(get("/test/request-param"))
                 .andExpect(status().isBadRequest())
@@ -105,6 +136,11 @@ class CommonExceptionHandlerTest {
             return ResponseEntity.ok().build();
         }
 
+        @PostMapping("/test/validated-request-body")
+        ResponseEntity<Void> parseValidatedRequestBody(@Valid @RequestBody ValidatedRequestPayload requestPayload) {
+            return ResponseEntity.ok().build();
+        }
+
         @GetMapping("/test/request-param")
         ResponseEntity<Void> parseRequestParameter(@RequestParam Long amount) {
             return ResponseEntity.ok().build();
@@ -113,6 +149,31 @@ class CommonExceptionHandlerTest {
 
     static class RequestPayload {
         private Long amount;
+
+        public Long getAmount() {
+            return amount;
+        }
+
+        public void setAmount(Long amount) {
+            this.amount = amount;
+        }
+    }
+
+    static class ValidatedRequestPayload {
+        @NotNull
+        private Long receiverUserId;
+
+        @NotNull
+        @Positive
+        private Long amount;
+
+        public Long getReceiverUserId() {
+            return receiverUserId;
+        }
+
+        public void setReceiverUserId(Long receiverUserId) {
+            this.receiverUserId = receiverUserId;
+        }
 
         public Long getAmount() {
             return amount;
