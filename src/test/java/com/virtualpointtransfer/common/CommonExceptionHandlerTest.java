@@ -2,15 +2,20 @@ package com.virtualpointtransfer.common;
 
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 class CommonExceptionHandlerTest {
@@ -42,6 +47,46 @@ class CommonExceptionHandlerTest {
                 .andExpect(jsonPath("$.*", hasSize(2)));
     }
 
+    @Test
+    void returnsInvalidRequestWhenMalformedJsonIsSent() throws Exception {
+        mockMvc.perform(post("/test/request-body")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":1000"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+    }
+
+    @Test
+    void returnsInvalidRequestWhenRequestBodyTypeDoesNotMatch() throws Exception {
+        mockMvc.perform(post("/test/request-body")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"amount\":\"abc\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+    }
+
+    @Test
+    void returnsInvalidRequestWhenRequiredRequestParameterIsMissing() throws Exception {
+        mockMvc.perform(get("/test/request-param"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+    }
+
+    @Test
+    void returnsInvalidRequestWhenRequestParameterTypeDoesNotMatch() throws Exception {
+        mockMvc.perform(get("/test/request-param").param("amount", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+    }
+
     @RestController
     static class ExceptionTriggerController {
 
@@ -53,6 +98,28 @@ class CommonExceptionHandlerTest {
         @GetMapping("/test/unexpected-exception")
         ResponseEntity<Void> throwUnexpectedException() {
             throw new IllegalStateException("unexpected");
+        }
+
+        @PostMapping("/test/request-body")
+        ResponseEntity<Void> parseRequestBody(@RequestBody RequestPayload requestPayload) {
+            return ResponseEntity.ok().build();
+        }
+
+        @GetMapping("/test/request-param")
+        ResponseEntity<Void> parseRequestParameter(@RequestParam Long amount) {
+            return ResponseEntity.ok().build();
+        }
+    }
+
+    static class RequestPayload {
+        private Long amount;
+
+        public Long getAmount() {
+            return amount;
+        }
+
+        public void setAmount(Long amount) {
+            this.amount = amount;
         }
     }
 }
