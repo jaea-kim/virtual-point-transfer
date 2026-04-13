@@ -2,6 +2,8 @@ package com.virtualpointtransfer.domain.wallet;
 
 import java.time.LocalDateTime;
 
+import com.virtualpointtransfer.common.ApiException;
+import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.user.User;
 
 import jakarta.persistence.Column;
@@ -47,8 +49,7 @@ public class PointWallet {
 
     public void debit(Long amount, LocalDateTime updatedAt) {
         if (balance < amount) {
-            // TODO 잔액 부족을 INSUFFICIENT_BALANCE 예외로 교체
-            throw new IllegalStateException("Sender wallet balance is insufficient.");
+            throw new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
         }
         this.balance = Math.subtractExact(balance, amount);
         this.updatedAt = updatedAt;

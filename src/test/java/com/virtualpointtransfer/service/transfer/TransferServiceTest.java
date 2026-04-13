@@ -17,6 +17,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import com.virtualpointtransfer.common.ApiException;
+import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
 import com.virtualpointtransfer.domain.transfer.TransferRequestStatus;
 import com.virtualpointtransfer.domain.user.User;
@@ -123,8 +125,9 @@ class TransferServiceTest {
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> transferService.transfer(1L, 1L, 1000L, "idem-key"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("송금자와 수신자는 달라야한다.");
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.SELF_TRANSFER_NOT_ALLOWED);
 
         verify(transferRequestRepository).findByUserIdAndIdempotencyKey(1L, "idem-key");
         verify(transferExecutionService, never()).execute(any());
@@ -136,8 +139,9 @@ class TransferServiceTest {
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
 
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessage("수신자 사용자를 찾을 수 없다.");
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.RECEIVER_NOT_FOUND);
 
         verify(transferRequestRepository).findByUserIdAndIdempotencyKey(1L, "idem-key");
         verify(transferExecutionService, never()).execute(any());
@@ -152,11 +156,53 @@ class TransferServiceTest {
                 .thenReturn(Optional.of(existingRequest));
 
         assertThatThrownBy(() -> transferService.transfer(1L, 999L, 2000L, "idem-key"))
-                .isInstanceOf(UnsupportedOperationException.class)
-                .hasMessageContaining("payload mismatch");
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.IDEMPOTENCY_KEY_PAYLOAD_MISMATCH);
 
         verify(userRepository, never()).existsById(any());
         verify(transferExecutionService, never()).execute(any());
+    }
+
+    @Test
+    void rejectsAmountExceedingTransferLimitBeforeParticipantValidationWhenNoExistingRequestExists() {
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 2L, 100_001L, "idem-key"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.TRANSFER_AMOUNT_LIMIT_EXCEEDED);
+
+        verify(userRepository, never()).existsById(any());
+        verify(transferExecutionService, never()).execute(any());
+    }
+
+    @Test
+    void rejectsExistingProcessingRequestWithApiConflict() {
+        TransferRequest existingRequest = transferRequest(31L, 1L, 2L, 1000L, "idem-key",
+                TransferRequestStatus.PROCESSING);
+
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
+                .thenReturn(Optional.of(existingRequest));
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.REQUEST_ALREADY_PROCESSING);
+    }
+
+    @Test
+    void rejectsExistingFailedRequestWithApiConflict() {
+        TransferRequest existingRequest = transferRequest(32L, 1L, 2L, 1000L, "idem-key",
+                TransferRequestStatus.FAILED);
+
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
+                .thenReturn(Optional.of(existingRequest));
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.REQUEST_ALREADY_FAILED);
     }
 
     private TransferRequest transferRequest(

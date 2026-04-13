@@ -23,18 +23,25 @@ public class CommonExceptionHandler {
             BindException.class
     })
     public ResponseEntity<ErrorResponse> handleInvalidRequestException(Exception exception) {
-        log.debug("Invalid request exception occurred", exception);
+        log.debug("잘못된 요청 예외가 발생했습니다.", exception);
         return buildErrorResponse(ErrorCode.INVALID_REQUEST);
     }
 
     @ExceptionHandler(ApiException.class)
     public ResponseEntity<ErrorResponse> handleApiException(ApiException exception) {
+        if (exception.getErrorCode().getHttpStatus().is5xxServerError()) {
+            log.error("API 예외가 발생했습니다. errorCode={}", exception.getErrorCode().getCode(), exception);
+        } else if (exception.getCause() != null) {
+            log.warn("API 예외가 발생했습니다. errorCode={}", exception.getErrorCode().getCode(), exception);
+        } else {
+            log.warn("API 예외가 발생했습니다. errorCode={}", exception.getErrorCode().getCode());
+        }
         return buildErrorResponse(exception.getErrorCode());
     }
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<ErrorResponse> handleException(Exception exception) {
-        log.error("Unhandled exception occurred", exception);
+        log.error("처리되지 않은 예외가 발생했습니다.", exception);
 
         return buildErrorResponse(ErrorCode.INTERNAL_SERVER_ERROR);
     }

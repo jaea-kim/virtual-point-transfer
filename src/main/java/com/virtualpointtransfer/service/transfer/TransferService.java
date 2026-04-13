@@ -6,6 +6,8 @@ import java.util.Optional;
 
 import org.springframework.stereotype.Service;
 
+import com.virtualpointtransfer.common.ApiException;
+import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
@@ -15,6 +17,8 @@ import lombok.RequiredArgsConstructor;
 @Service
 @RequiredArgsConstructor
 public class TransferService {
+
+    private static final long MAX_TRANSFER_AMOUNT = 100_000L;
 
     private final TransferRequestRepository transferRequestRepository;
     private final UserRepository userRepository;
@@ -26,6 +30,7 @@ public class TransferService {
             return resolveExistingRequest(existingRequest.get(), receiverUserId, amount);
         }
 
+        validateTransferAmount(amount);
         validateTransferParticipants(senderUserId, receiverUserId);
         TransferRequest newRequest = createNewRequest(senderUserId, receiverUserId, amount, idempotencyKey);
         return executeTransfer(newRequest);
@@ -54,16 +59,20 @@ public class TransferService {
     }
 
     private void ensureReceiverExists(Long receiverUserId) {
-        // TODO receiver not found를 API 도메인 예외로 교체한다.
         if (!userRepository.existsById(receiverUserId)) {
-            throw new IllegalStateException("수신자 사용자를 찾을 수 없다.");
+            throw new ApiException(ErrorCode.RECEIVER_NOT_FOUND);
         }
     }
 
     private void validateNotSelfTransfer(Long senderUserId, Long receiverUserId) {
-        // TODO self transfer를 API 도메인 예외로 교체한다.
         if (Objects.equals(senderUserId, receiverUserId)) {
-            throw new IllegalStateException("송금자와 수신자는 달라야한다.");
+            throw new ApiException(ErrorCode.SELF_TRANSFER_NOT_ALLOWED);
+        }
+    }
+
+    private void validateTransferAmount(Long amount) {
+        if (amount > MAX_TRANSFER_AMOUNT) {
+            throw new ApiException(ErrorCode.TRANSFER_AMOUNT_LIMIT_EXCEEDED);
         }
     }
 
@@ -103,29 +112,15 @@ public class TransferService {
     }
 
     private TransferResult throwRequestAlreadyProcessing(TransferRequest transferRequest) {
-        // TODO PROCESSING 상태를 REQUEST_ALREADY_PROCESSING ApiException으로 연결
-        // 현재는 미구현 경계 표시용 placeholder로 UnsupportedOperationException을 사용한다.
-        throw new UnsupportedOperationException(
-                "PROCESSING 상태 예외 연결을 구현할 예정입니다. transferRequestId=" + transferRequest.getId()
-        );
+        throw new ApiException(ErrorCode.REQUEST_ALREADY_PROCESSING);
     }
 
     private TransferResult throwRequestAlreadyFailed(TransferRequest transferRequest) {
-        // TODO FAILED 상태를 REQUEST_ALREADY_FAILED ApiException으로 연결
-        // 현재는 미구현 경계 표시용 placeholder로 UnsupportedOperationException을 사용한다.
-        throw new UnsupportedOperationException(
-                "FAILED 상태 예외 연결을 구현할 예정입니다. transferRequestId=" + transferRequest.getId()
-        );
+        //TODO 실패했을 때 이전 실패 이유 반환 + 사용자 원인이 아닌 경우 같은 Key로 재시도 가능
+        throw new ApiException(ErrorCode.REQUEST_ALREADY_FAILED);
     }
 
     private TransferResult throwPayloadMismatch(TransferRequest transferRequest, Long receiverUserId) {
-        // TODO 같은 key의 payload mismatch를 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH ApiException으로 연결
-        // 현재는 미구현 경계 표시용 placeholder로 UnsupportedOperationException을 사용한다.
-        throw new UnsupportedOperationException(
-                "payload mismatch 예외 연결을 구현할 예정입니다. transferRequestId="
-                        + transferRequest.getId()
-                        + ", receiverUserId="
-                        + receiverUserId
-        );
+        throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_PAYLOAD_MISMATCH);
     }
 }
