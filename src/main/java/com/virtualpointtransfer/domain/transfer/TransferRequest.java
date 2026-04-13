@@ -82,4 +82,14 @@ public class TransferRequest {
         return Objects.equals(this.receiverUser.getId(), receiverUserId)
                 && Objects.equals(this.amount, amount);
     }
+
+    public void markCompleted(LocalDateTime processedAt) {
+        this.status = TransferRequestStatus.COMPLETED;
+        this.updatedAt = processedAt;
+    }
+
+    public void markFailed(LocalDateTime processedAt) {
+        this.status = TransferRequestStatus.FAILED;
+        this.updatedAt = processedAt;
+    }
 }

@@ -13,7 +13,9 @@ import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class TransferService {
@@ -23,6 +25,7 @@ public class TransferService {
     private final TransferRequestRepository transferRequestRepository;
     private final UserRepository userRepository;
     private final TransferExecutionService transferExecutionService;
+    private final TransferPostProcessService transferPostProcessService;
 
     public TransferResult transfer(Long senderUserId, Long receiverUserId, Long amount, String idempotencyKey) {
         Optional<TransferRequest> existingRequest = findTransferRequest(senderUserId, idempotencyKey);
@@ -93,7 +96,21 @@ public class TransferService {
     }
 
     private TransferResult executeTransfer(TransferRequest transferRequest) {
-        TransferExecution execution = transferExecutionService.execute(transferRequest);
+        TransferExecution execution;
+        try {
+            execution = transferExecutionService.execute(transferRequest);
+        } catch (Exception exception) {
+            if (!(exception instanceof ApiException)) {
+                log.error(
+                        "송금 실행 중 처리되지 않은 예외가 발생했습니다. transferRequestId={}, senderUserId={}, receiverUserId={}",
+                        transferRequest.getId(), transferRequest.getUser().getId(),
+                        transferRequest.getReceiverUser().getId(), exception);
+            }
+            transferPostProcessService.fail(transferRequest, exception);
+            throw exception;
+        }
+
+        transferPostProcessService.complete(transferRequest);
         return new TransferResult(
                 TransferResultType.CREATED,
                 execution.transferId(),

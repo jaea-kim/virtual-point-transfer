@@ -45,4 +45,14 @@ public class TransferFailure {
 
     @Column(name = "created_at", nullable = false, columnDefinition = "DATETIME(6)")
     private LocalDateTime createdAt;
+
+    public static TransferFailure create(TransferRequest transferRequest, TransferFailureCode failureCode,
+            String failureMessage, LocalDateTime createdAt) {
+        TransferFailure transferFailure = new TransferFailure();
+        transferFailure.transferRequest = transferRequest;
+        transferFailure.failureCode = failureCode;
+        transferFailure.failureMessage = failureMessage;
+        transferFailure.createdAt = createdAt;
+        return transferFailure;
+    }
 }

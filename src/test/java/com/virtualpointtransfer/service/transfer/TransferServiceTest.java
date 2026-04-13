@@ -37,11 +37,19 @@ class TransferServiceTest {
     @Mock
     private TransferExecutionService transferExecutionService;
 
+    @Mock
+    private TransferPostProcessService transferPostProcessService;
+
     private TransferService transferService;
 
     @BeforeEach
     void setUp() {
-        transferService = new TransferService(transferRequestRepository, userRepository, transferExecutionService);
+        transferService = new TransferService(
+                transferRequestRepository,
+                userRepository,
+                transferExecutionService,
+                transferPostProcessService
+        );
     }
 
     @Test
@@ -118,6 +126,7 @@ class TransferServiceTest {
         assertThat(result.transferId()).isEqualTo(20L);
         assertThat(result.balanceAfter()).isEqualTo(9000L);
         verify(transferExecutionService).execute(any(TransferRequest.class));
+        verify(transferPostProcessService).complete(any(TransferRequest.class));
     }
 
     @Test
@@ -131,6 +140,7 @@ class TransferServiceTest {
 
         verify(transferRequestRepository).findByUserIdAndIdempotencyKey(1L, "idem-key");
         verify(transferExecutionService, never()).execute(any());
+        verify(transferPostProcessService, never()).fail(any(), any());
     }
 
     @Test
@@ -145,6 +155,7 @@ class TransferServiceTest {
 
         verify(transferRequestRepository).findByUserIdAndIdempotencyKey(1L, "idem-key");
         verify(transferExecutionService, never()).execute(any());
+        verify(transferPostProcessService, never()).fail(any(), any());
     }
 
     @Test
@@ -162,6 +173,7 @@ class TransferServiceTest {
 
         verify(userRepository, never()).existsById(any());
         verify(transferExecutionService, never()).execute(any());
+        verify(transferPostProcessService, never()).fail(any(), any());
     }
 
     @Test
@@ -175,6 +187,7 @@ class TransferServiceTest {
 
         verify(userRepository, never()).existsById(any());
         verify(transferExecutionService, never()).execute(any());
+        verify(transferPostProcessService, never()).fail(any(), any());
     }
 
     @Test
@@ -203,6 +216,28 @@ class TransferServiceTest {
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.REQUEST_ALREADY_FAILED);
+    }
+
+    @Test
+    void marksTransferRequestAsFailedWhenExecutionThrowsException() {
+        User sender = userReference(1L);
+        User receiver = userReference(2L);
+        ApiException executionException = new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
+
+        when(userRepository.existsById(2L)).thenReturn(true);
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
+        when(userRepository.getReferenceById(1L)).thenReturn(sender);
+        when(userRepository.getReferenceById(2L)).thenReturn(receiver);
+        when(transferRequestRepository.save(any(TransferRequest.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(transferExecutionService.execute(any(TransferRequest.class))).thenThrow(executionException);
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
+                .isSameAs(executionException);
+
+        verify(transferPostProcessService).fail(any(TransferRequest.class),
+                org.mockito.ArgumentMatchers.same(executionException));
+        verify(transferPostProcessService, never()).complete(any());
     }
 
     private TransferRequest transferRequest(
