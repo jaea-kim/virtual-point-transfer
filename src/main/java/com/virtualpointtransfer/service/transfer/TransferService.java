@@ -84,13 +84,13 @@ public class TransferService {
 
     private TransferResult resolveExistingRequest(TransferRequest existingRequest, Long receiverUserId, Long amount) {
         if (isPayloadMismatch(existingRequest, receiverUserId, amount)) {
-            return throwPayloadMismatch(existingRequest, receiverUserId);
+            return throwPayloadMismatch();
         }
 
         return switch (existingRequest.getStatus()) {
             case COMPLETED -> replayCompletedResult(existingRequest);
-            case PROCESSING -> throwRequestAlreadyProcessing(existingRequest);
-            case FAILED -> throwRequestAlreadyFailed(existingRequest);
+            case PROCESSING -> throwRequestAlreadyProcessing();
+            case FAILED -> throwRequestAlreadyFailed();
         };
     }
 
@@ -140,16 +140,16 @@ public class TransferService {
         );
     }
 
-    private TransferResult throwRequestAlreadyProcessing(TransferRequest transferRequest) {
+    private TransferResult throwRequestAlreadyProcessing() {
         throw new ApiException(ErrorCode.REQUEST_ALREADY_PROCESSING);
     }
 
-    private TransferResult throwRequestAlreadyFailed(TransferRequest transferRequest) {
+    private TransferResult throwRequestAlreadyFailed() {
         //TODO 실패했을 때 이전 실패 이유 반환 + 사용자 원인이 아닌 경우 같은 Key로 재시도 가능
         throw new ApiException(ErrorCode.REQUEST_ALREADY_FAILED);
     }
 
-    private TransferResult throwPayloadMismatch(TransferRequest transferRequest, Long receiverUserId) {
+    private TransferResult throwPayloadMismatch() {
         throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_PAYLOAD_MISMATCH);
     }
 }
