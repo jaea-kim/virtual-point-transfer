@@ -54,16 +54,20 @@ public class Transfer {
     @Column(nullable = false)
     private Long amount;
 
+    @Column(name = "sender_balance_after", nullable = false)
+    private Long senderBalanceAfter;
+
     @Column(name = "created_at", nullable = false, columnDefinition = "DATETIME(6)")
     private LocalDateTime createdAt;
 
     public static Transfer create(TransferRequest transferRequest, PointWallet senderWallet, PointWallet receiverWallet,
-            Long amount, LocalDateTime createdAt) {
+            Long amount, Long senderBalanceAfter, LocalDateTime createdAt) {
         Transfer transfer = new Transfer();
         transfer.transferRequest = transferRequest;
         transfer.senderWallet = senderWallet;
         transfer.receiverWallet = receiverWallet;
         transfer.amount = amount;
+        transfer.senderBalanceAfter = senderBalanceAfter;
         transfer.createdAt = createdAt;
         return transfer;
     }

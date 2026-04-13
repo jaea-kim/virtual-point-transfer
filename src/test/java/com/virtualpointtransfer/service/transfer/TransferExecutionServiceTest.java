@@ -13,6 +13,7 @@ import java.util.Optional;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -75,7 +76,9 @@ class TransferExecutionServiceTest {
         assertThat(execution.amount()).isEqualTo(1000L);
         assertThat(execution.senderBalanceAfter()).isEqualTo(4000L);
 
-        verify(transferRepository).save(any(Transfer.class));
+        ArgumentCaptor<Transfer> transferCaptor = ArgumentCaptor.forClass(Transfer.class);
+        verify(transferRepository).save(transferCaptor.capture());
+        assertThat(transferCaptor.getValue().getSenderBalanceAfter()).isEqualTo(4000L);
     }
 
     @Test

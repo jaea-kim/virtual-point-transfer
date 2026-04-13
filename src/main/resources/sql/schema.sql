@@ -42,6 +42,7 @@ CREATE TABLE transfer
     sender_wallet_id    BIGINT      NOT NULL,
     receiver_wallet_id  BIGINT      NOT NULL,
     amount              BIGINT      NOT NULL,
+    sender_balance_after BIGINT NOT NULL,
     created_at          DATETIME(6) NOT NULL,
     CONSTRAINT pk_transfer PRIMARY KEY (id),
     CONSTRAINT uk_transfer_transfer_request_id UNIQUE (transfer_request_id),

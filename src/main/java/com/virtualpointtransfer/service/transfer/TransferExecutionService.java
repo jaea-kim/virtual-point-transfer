@@ -40,7 +40,6 @@ public class TransferExecutionService {
             applyBalanceChanges(transferRequest.getAmount(), transferWallets, executedAt);
             Transfer transfer = saveTransfer(transferRequest, transferWallets, executedAt);
 
-            // TODO transfer_request COMPLETED 전이와 실패 이력 저장은 실제 송금 처리 트랜잭션 밖 후처리로 연결
             return createExecutionResult(transferRequest, transferWallets, transfer);
         } catch (PessimisticLockingFailureException | PessimisticLockException | LockTimeoutException exception) {
             log.warn(
@@ -98,6 +97,7 @@ public class TransferExecutionService {
                 transferWallets.senderWallet(),
                 transferWallets.receiverWallet(),
                 transferRequest.getAmount(),
+                transferWallets.senderWallet().getBalance(),
                 executedAt
         ));
     }

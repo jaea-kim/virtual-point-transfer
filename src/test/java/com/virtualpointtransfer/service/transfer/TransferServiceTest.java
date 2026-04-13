@@ -19,9 +19,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
+import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
 import com.virtualpointtransfer.domain.transfer.TransferRequestStatus;
 import com.virtualpointtransfer.domain.user.User;
+import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
 
@@ -35,6 +37,9 @@ class TransferServiceTest {
     private UserRepository userRepository;
 
     @Mock
+    private TransferRepository transferRepository;
+
+    @Mock
     private TransferExecutionService transferExecutionService;
 
     @Mock
@@ -46,6 +51,7 @@ class TransferServiceTest {
     void setUp() {
         transferService = new TransferService(
                 transferRequestRepository,
+                transferRepository,
                 userRepository,
                 transferExecutionService,
                 transferPostProcessService
@@ -205,6 +211,30 @@ class TransferServiceTest {
     }
 
     @Test
+    void returnsCompletedReplayResultFromPersistedTransferHistory() {
+        TransferRequest existingRequest = transferRequest(33L, 1L, 2L, 1000L, "idem-key",
+                TransferRequestStatus.COMPLETED);
+        Transfer completedTransfer = transfer(501L, existingRequest, 1000L,
+                LocalDateTime.of(2026, 4, 13, 12, 0), 9000L);
+
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
+                .thenReturn(Optional.of(existingRequest));
+        when(transferRepository.findByTransferRequestId(33L)).thenReturn(Optional.of(completedTransfer));
+
+        TransferResult result = transferService.transfer(1L, 2L, 1000L, "idem-key");
+
+        assertThat(result.resultType()).isEqualTo(TransferResultType.COMPLETED_REPLAY);
+        assertThat(result.transferId()).isEqualTo(501L);
+        assertThat(result.receiverUserId()).isEqualTo(2L);
+        assertThat(result.amount()).isEqualTo(1000L);
+        assertThat(result.transferredAt()).isEqualTo(LocalDateTime.of(2026, 4, 13, 12, 0));
+        assertThat(result.balanceAfter()).isEqualTo(9000L);
+        verify(transferRepository).findByTransferRequestId(33L);
+        verify(transferExecutionService, never()).execute(any());
+        verify(transferPostProcessService, never()).complete(any());
+    }
+
+    @Test
     void rejectsExistingFailedRequestWithApiConflict() {
         TransferRequest existingRequest = transferRequest(32L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.FAILED);
@@ -216,6 +246,21 @@ class TransferServiceTest {
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
                 .isEqualTo(ErrorCode.REQUEST_ALREADY_FAILED);
+    }
+
+    @Test
+    void throwsInternalServerErrorWhenCompletedRequestHasNoPersistedTransferHistory() {
+        TransferRequest existingRequest = transferRequest(34L, 1L, 2L, 1000L, "idem-key",
+                TransferRequestStatus.COMPLETED);
+
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
+                .thenReturn(Optional.of(existingRequest));
+        when(transferRepository.findByTransferRequestId(34L)).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
+                .isInstanceOf(ApiException.class)
+                .extracting("errorCode")
+                .isEqualTo(ErrorCode.INTERNAL_SERVER_ERROR);
     }
 
     @Test
@@ -264,6 +309,17 @@ class TransferServiceTest {
         User user = instantiate(User.class);
         setField(user, "id", id);
         return user;
+    }
+
+    private Transfer transfer(Long transferId, TransferRequest transferRequest, Long amount, LocalDateTime createdAt,
+            Long senderBalanceAfter) {
+        Transfer transfer = instantiate(Transfer.class);
+        setField(transfer, "id", transferId);
+        setField(transfer, "transferRequest", transferRequest);
+        setField(transfer, "amount", amount);
+        setField(transfer, "senderBalanceAfter", senderBalanceAfter);
+        setField(transfer, "createdAt", createdAt);
+        return transfer;
     }
 
     private <T> T instantiate(Class<T> type) {

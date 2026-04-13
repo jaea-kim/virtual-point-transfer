@@ -9,16 +9,24 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.time.LocalDateTime;
+
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
+import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
+import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
+import com.fasterxml.jackson.databind.SerializationFeature;
+import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.virtualpointtransfer.auth.AuthenticatedUserResolver;
 import com.virtualpointtransfer.common.CommonExceptionHandler;
 import com.virtualpointtransfer.repository.user.UserRepository;
+import com.virtualpointtransfer.service.transfer.TransferResult;
+import com.virtualpointtransfer.service.transfer.TransferResultType;
 import com.virtualpointtransfer.service.transfer.TransferService;
 
 class TransferControllerWebTest {
@@ -44,12 +52,19 @@ class TransferControllerWebTest {
 
         AuthenticatedUserResolver authenticatedUserResolver = new AuthenticatedUserResolver(userRepository);
         TransferController transferController = new TransferController(authenticatedUserResolver, transferService);
+        MappingJackson2HttpMessageConverter jacksonMessageConverter = new MappingJackson2HttpMessageConverter(
+                Jackson2ObjectMapperBuilder.json()
+                        .modules(new JavaTimeModule())
+                        .featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
+                        .build()
+        );
 
         LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
         validator.afterPropertiesSet();
 
         mockMvc = MockMvcBuilders.standaloneSetup(transferController)
                 .setControllerAdvice(new CommonExceptionHandler())
+                .setMessageConverters(jacksonMessageConverter)
                 .setValidator(validator)
                 .build();
     }
@@ -195,5 +210,57 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
         verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsCreatedForFirstSuccessfulTransfer() throws Exception {
+        when(userRepository.existsById(1L)).thenReturn(true);
+        when(transferService.transfer(1L, 2L, 1000L, VALID_IDEMPOTENCY_KEY)).thenReturn(new TransferResult(
+                TransferResultType.CREATED,
+                15L,
+                2L,
+                1000L,
+                LocalDateTime.of(2026, 4, 1, 11, 20, 30),
+                9000L
+        ));
+
+        mockMvc.perform(post(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_REQUEST_BODY))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.transferId").value(15))
+                .andExpect(jsonPath("$.receiverUserId").value(2))
+                .andExpect(jsonPath("$.amount").value(1000))
+                .andExpect(jsonPath("$.transferredAt").value("2026-04-01T11:20:30"))
+                .andExpect(jsonPath("$.balanceAfter").value(9000))
+                .andExpect(jsonPath("$.*", hasSize(5)));
+    }
+
+    @Test
+    void returnsOkForCompletedReplayWithSameSuccessPayload() throws Exception {
+        when(userRepository.existsById(1L)).thenReturn(true);
+        when(transferService.transfer(1L, 2L, 1000L, VALID_IDEMPOTENCY_KEY)).thenReturn(new TransferResult(
+                TransferResultType.COMPLETED_REPLAY,
+                15L,
+                2L,
+                1000L,
+                LocalDateTime.of(2026, 4, 1, 11, 20, 30),
+                9000L
+        ));
+
+        mockMvc.perform(post(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(VALID_REQUEST_BODY))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transferId").value(15))
+                .andExpect(jsonPath("$.receiverUserId").value(2))
+                .andExpect(jsonPath("$.amount").value(1000))
+                .andExpect(jsonPath("$.transferredAt").value("2026-04-01T11:20:30"))
+                .andExpect(jsonPath("$.balanceAfter").value(9000))
+                .andExpect(jsonPath("$.*", hasSize(5)));
     }
 }

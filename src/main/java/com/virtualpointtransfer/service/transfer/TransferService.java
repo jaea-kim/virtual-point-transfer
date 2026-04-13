@@ -8,7 +8,9 @@ import org.springframework.stereotype.Service;
 
 import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
+import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
+import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
 
@@ -23,6 +25,7 @@ public class TransferService {
     private static final long MAX_TRANSFER_AMOUNT = 100_000L;
 
     private final TransferRequestRepository transferRequestRepository;
+    private final TransferRepository transferRepository;
     private final UserRepository userRepository;
     private final TransferExecutionService transferExecutionService;
     private final TransferPostProcessService transferPostProcessService;
@@ -121,10 +124,19 @@ public class TransferService {
     }
 
     private TransferResult replayCompletedResult(TransferRequest transferRequest) {
-        // TODO COMPLETED 상태의 기존 성공 결과를 재구성해 200 replay 응답 반환
-        // 현재는 미구현 경계 표시용 placeholder로 UnsupportedOperationException을 사용한다.
-        throw new UnsupportedOperationException(
-                "COMPLETED replay 응답을 구현할 예정입니다. transferRequestId=" + transferRequest.getId()
+        Transfer completedTransfer = transferRepository.findByTransferRequestId(transferRequest.getId())
+                .orElseThrow(() -> {
+                    log.error("COMPLETED 요청에 대응하는 transfer 이력이 없습니다. transferRequestId={}", transferRequest.getId());
+                    return new ApiException(ErrorCode.INTERNAL_SERVER_ERROR);
+                });
+
+        return new TransferResult(
+                TransferResultType.COMPLETED_REPLAY,
+                completedTransfer.getId(),
+                transferRequest.getReceiverUser().getId(),
+                completedTransfer.getAmount(),
+                completedTransfer.getCreatedAt(),
+                completedTransfer.getSenderBalanceAfter()
         );
     }
 
