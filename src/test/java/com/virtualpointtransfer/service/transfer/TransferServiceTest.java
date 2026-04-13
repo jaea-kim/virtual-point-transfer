@@ -1,7 +1,9 @@
 package com.virtualpointtransfer.service.transfer;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,11 +32,14 @@ class TransferServiceTest {
     @Mock
     private UserRepository userRepository;
 
+    @Mock
+    private TransferExecutionService transferExecutionService;
+
     private TransferService transferService;
 
     @BeforeEach
     void setUp() {
-        transferService = new TransferService(transferRequestRepository, userRepository);
+        transferService = new TransferService(transferRequestRepository, userRepository, transferExecutionService);
     }
 
     @Test
@@ -83,6 +88,75 @@ class TransferServiceTest {
 
         assertThat(payloadMismatch).isTrue();
         assertThat(transferService.isPayloadMismatch(existingRequest, 2L, 1000L)).isFalse();
+    }
+
+    @Test
+    void executesTransferBodyWhenNewRequestIsCreated() {
+        User sender = userReference(1L);
+        User receiver = userReference(2L);
+        TransferExecution execution = new TransferExecution(
+                20L,
+                2L,
+                1000L,
+                LocalDateTime.of(2026, 4, 13, 12, 0),
+                9000L
+        );
+
+        when(userRepository.existsById(2L)).thenReturn(true);
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
+        when(userRepository.getReferenceById(1L)).thenReturn(sender);
+        when(userRepository.getReferenceById(2L)).thenReturn(receiver);
+        when(transferRequestRepository.save(any(TransferRequest.class)))
+                .thenAnswer(invocation -> invocation.getArgument(0));
+        when(transferExecutionService.execute(any(TransferRequest.class))).thenReturn(execution);
+
+        TransferResult result = transferService.transfer(1L, 2L, 1000L, "idem-key");
+
+        assertThat(result.resultType()).isEqualTo(TransferResultType.CREATED);
+        assertThat(result.transferId()).isEqualTo(20L);
+        assertThat(result.balanceAfter()).isEqualTo(9000L);
+        verify(transferExecutionService).execute(any(TransferRequest.class));
+    }
+
+    @Test
+    void rejectsSelfTransferAfterTransferRequestLookupWhenNoExistingRequestExists() {
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 1L, 1000L, "idem-key"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("송금자와 수신자는 달라야한다.");
+
+        verify(transferRequestRepository).findByUserIdAndIdempotencyKey(1L, "idem-key");
+        verify(transferExecutionService, never()).execute(any());
+    }
+
+    @Test
+    void rejectsUnknownReceiverAfterTransferRequestLookupWhenNoExistingRequestExists() {
+        when(userRepository.existsById(2L)).thenReturn(false);
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("수신자 사용자를 찾을 수 없다.");
+
+        verify(transferRequestRepository).findByUserIdAndIdempotencyKey(1L, "idem-key");
+        verify(transferExecutionService, never()).execute(any());
+    }
+
+    @Test
+    void checksPayloadMismatchBeforeParticipantValidationWhenRequestAlreadyExists() {
+        TransferRequest existingRequest = transferRequest(21L, 1L, 2L, 1000L, "idem-key",
+                TransferRequestStatus.COMPLETED);
+
+        when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
+                .thenReturn(Optional.of(existingRequest));
+
+        assertThatThrownBy(() -> transferService.transfer(1L, 999L, 2000L, "idem-key"))
+                .isInstanceOf(UnsupportedOperationException.class)
+                .hasMessageContaining("payload mismatch");
+
+        verify(userRepository, never()).existsById(any());
+        verify(transferExecutionService, never()).execute(any());
     }
 
     private TransferRequest transferRequest(

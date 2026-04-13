@@ -1,10 +1,10 @@
 package com.virtualpointtransfer.service.transfer;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
@@ -18,14 +18,15 @@ public class TransferService {
 
     private final TransferRequestRepository transferRequestRepository;
     private final UserRepository userRepository;
+    private final TransferExecutionService transferExecutionService;
 
-    @Transactional
     public TransferResult transfer(Long senderUserId, Long receiverUserId, Long amount, String idempotencyKey) {
         Optional<TransferRequest> existingRequest = findTransferRequest(senderUserId, idempotencyKey);
         if (existingRequest.isPresent()) {
             return resolveExistingRequest(existingRequest.get(), receiverUserId, amount);
         }
 
+        validateTransferParticipants(senderUserId, receiverUserId);
         TransferRequest newRequest = createNewRequest(senderUserId, receiverUserId, amount, idempotencyKey);
         return executeTransfer(newRequest);
     }
@@ -47,6 +48,25 @@ public class TransferService {
         return transferRequestRepository.save(newRequest);
     }
 
+    private void validateTransferParticipants(Long senderUserId, Long receiverUserId) {
+        validateNotSelfTransfer(senderUserId, receiverUserId);
+        ensureReceiverExists(receiverUserId);
+    }
+
+    private void ensureReceiverExists(Long receiverUserId) {
+        // TODO receiver not found를 API 도메인 예외로 교체한다.
+        if (!userRepository.existsById(receiverUserId)) {
+            throw new IllegalStateException("수신자 사용자를 찾을 수 없다.");
+        }
+    }
+
+    private void validateNotSelfTransfer(Long senderUserId, Long receiverUserId) {
+        // TODO self transfer를 API 도메인 예외로 교체한다.
+        if (Objects.equals(senderUserId, receiverUserId)) {
+            throw new IllegalStateException("송금자와 수신자는 달라야한다.");
+        }
+    }
+
     private TransferResult resolveExistingRequest(TransferRequest existingRequest, Long receiverUserId, Long amount) {
         if (isPayloadMismatch(existingRequest, receiverUserId, amount)) {
             return throwPayloadMismatch(existingRequest, receiverUserId);
@@ -64,11 +84,14 @@ public class TransferService {
     }
 
     private TransferResult executeTransfer(TransferRequest transferRequest) {
-        // TODO wallet 조회/락 획득, sender 차감, receiver 증가, transfer 저장 연결
-        // 현재는 미구현 경계 표시용 placeholder로 UnsupportedOperationException을 사용한다.
-        throw new UnsupportedOperationException(
-                "송금 본체 트랜잭션을 구현할 예정입니다. transferRequestId=" + transferRequest.getId()
-        );
+        TransferExecution execution = transferExecutionService.execute(transferRequest);
+        return new TransferResult(
+                TransferResultType.CREATED,
+                execution.transferId(),
+                execution.receiverUserId(),
+                execution.amount(),
+                execution.transferredAt(),
+                execution.senderBalanceAfter());
     }
 
     private TransferResult replayCompletedResult(TransferRequest transferRequest) {

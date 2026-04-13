@@ -44,4 +44,18 @@ public class PointWallet {
 
     @Column(name = "updated_at", nullable = false, columnDefinition = "DATETIME(6)")
     private LocalDateTime updatedAt;
+
+    public void debit(Long amount, LocalDateTime updatedAt) {
+        if (balance < amount) {
+            // TODO 잔액 부족을 INSUFFICIENT_BALANCE 예외로 교체
+            throw new IllegalStateException("Sender wallet balance is insufficient.");
+        }
+        this.balance = Math.subtractExact(balance, amount);
+        this.updatedAt = updatedAt;
+    }
+
+    public void credit(Long amount, LocalDateTime updatedAt) {
+        this.balance = Math.addExact(balance, amount);
+        this.updatedAt = updatedAt;
+    }
 }

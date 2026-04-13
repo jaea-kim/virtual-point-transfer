@@ -56,4 +56,15 @@ public class Transfer {
 
     @Column(name = "created_at", nullable = false, columnDefinition = "DATETIME(6)")
     private LocalDateTime createdAt;
+
+    public static Transfer create(TransferRequest transferRequest, PointWallet senderWallet, PointWallet receiverWallet,
+            Long amount, LocalDateTime createdAt) {
+        Transfer transfer = new Transfer();
+        transfer.transferRequest = transferRequest;
+        transfer.senderWallet = senderWallet;
+        transfer.receiverWallet = receiverWallet;
+        transfer.amount = amount;
+        transfer.createdAt = createdAt;
+        return transfer;
+    }
 }
