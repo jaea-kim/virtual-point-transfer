@@ -10,6 +10,7 @@ import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryResponse;
 import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
@@ -29,6 +30,13 @@ public class TransferService {
     private final UserRepository userRepository;
     private final TransferExecutionService transferExecutionService;
     private final TransferPostProcessService transferPostProcessService;
+
+    public TransferHistoryResponse getTransferHistory(Long userId, TransferHistoryDirection direction,
+            int page, int size) {
+        // TODO userId + direction/page/size 기준으로 성공한 송금 이력 조회를 연결
+        // TODO 정렬은 transferredAt desc, transferredAt 동일 시 transferId desc를 적용
+        throw new UnsupportedOperationException("GET /api/transfers 조회 로직은 다음에 구현됩니다.");
+    }
 
     public TransferResult transfer(Long senderUserId, Long receiverUserId, Long amount, String idempotencyKey) {
         Optional<TransferRequest> existingRequest = findTransferRequest(senderUserId, idempotencyKey);
