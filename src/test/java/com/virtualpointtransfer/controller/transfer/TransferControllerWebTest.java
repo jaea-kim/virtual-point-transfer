@@ -5,30 +5,34 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.LocalDateTime;
+import java.util.List;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
-import org.springframework.http.converter.json.Jackson2ObjectMapperBuilder;
-import org.springframework.http.converter.json.MappingJackson2HttpMessageConverter;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.setup.MockMvcBuilders;
-import org.springframework.validation.beanvalidation.LocalValidatorFactoryBean;
 
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.virtualpointtransfer.auth.AuthenticatedUserResolver;
 import com.virtualpointtransfer.common.CommonExceptionHandler;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryContentResponse;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryResponse;
 import com.virtualpointtransfer.repository.user.UserRepository;
+import com.virtualpointtransfer.service.transfer.TransferHistoryDirection;
 import com.virtualpointtransfer.service.transfer.TransferResult;
 import com.virtualpointtransfer.service.transfer.TransferResultType;
 import com.virtualpointtransfer.service.transfer.TransferService;
 
+@WebMvcTest(TransferController.class)
+@Import({AuthenticatedUserResolver.class, CommonExceptionHandler.class})
 class TransferControllerWebTest {
 
     private static final String TRANSFER_URL = "/api/transfers";
@@ -41,33 +45,14 @@ class TransferControllerWebTest {
             }
             """;
 
+    @Autowired
     private MockMvc mockMvc;
+
+    @MockitoBean
     private UserRepository userRepository;
+
+    @MockitoBean
     private TransferService transferService;
-
-    @BeforeEach
-    void setUp() {
-        userRepository = org.mockito.Mockito.mock(UserRepository.class);
-        transferService = org.mockito.Mockito.mock(TransferService.class);
-
-        AuthenticatedUserResolver authenticatedUserResolver = new AuthenticatedUserResolver(userRepository);
-        TransferController transferController = new TransferController(authenticatedUserResolver, transferService);
-        MappingJackson2HttpMessageConverter jacksonMessageConverter = new MappingJackson2HttpMessageConverter(
-                Jackson2ObjectMapperBuilder.json()
-                        .modules(new JavaTimeModule())
-                        .featuresToDisable(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS)
-                        .build()
-        );
-
-        LocalValidatorFactoryBean validator = new LocalValidatorFactoryBean();
-        validator.afterPropertiesSet();
-
-        mockMvc = MockMvcBuilders.standaloneSetup(transferController)
-                .setControllerAdvice(new CommonExceptionHandler())
-                .setMessageConverters(jacksonMessageConverter)
-                .setValidator(validator)
-                .build();
-    }
 
     @Test
     void returnsUnauthorizedWhenXUserIdHeaderIsMissing() throws Exception {
@@ -75,6 +60,17 @@ class TransferControllerWebTest {
                         .header("Idempotency-Key", VALID_IDEMPOTENCY_KEY)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(VALID_REQUEST_BODY))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+                .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsUnauthorizedWhenXUserIdHeaderIsMissingForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
@@ -100,6 +96,19 @@ class TransferControllerWebTest {
     }
 
     @Test
+    void returnsUnauthorizedWhenXUserIdHeaderIsNotNumericForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", "abc"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+                .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(transferService);
+        verify(userRepository, never()).existsById(org.mockito.ArgumentMatchers.anyLong());
+    }
+
+    @Test
     void returnsUnauthorizedWhenUserDoesNotExist() throws Exception {
         when(userRepository.existsById(1L)).thenReturn(false);
 
@@ -115,6 +124,151 @@ class TransferControllerWebTest {
 
         verify(userRepository).existsById(1L);
         verifyNoInteractions(transferService);
+    }
+
+    @Test
+    void returnsUnauthorizedWhenUserDoesNotExistForGetTransferHistory() throws Exception {
+        when(userRepository.existsById(1L)).thenReturn(false);
+
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
+                .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verify(userRepository).existsById(1L);
+        verifyNoInteractions(transferService);
+    }
+
+    @Test
+    void returnsOkWithDefaultParametersWhenGetTransferHistoryQueryParametersAreOmitted() throws Exception {
+        when(userRepository.existsById(1L)).thenReturn(true);
+        when(transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20))
+                .thenReturn(new TransferHistoryResponse(List.of(
+                        new TransferHistoryContentResponse(
+                                15L,
+                                TransferHistoryDirection.SENT,
+                                2L,
+                                1000L,
+                                LocalDateTime.of(2026, 4, 1, 11, 20, 30)
+                        )
+                ), 0, 20, false));
+
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(1)))
+                .andExpect(jsonPath("$.content[0].transferId").value(15))
+                .andExpect(jsonPath("$.content[0].direction").value("SENT"))
+                .andExpect(jsonPath("$.content[0].counterpartyUserId").value(2))
+                .andExpect(jsonPath("$.content[0].amount").value(1000))
+                .andExpect(jsonPath("$.content[0].transferredAt").value("2026-04-01T11:20:30"))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.*", hasSize(4)));
+
+        verify(userRepository).existsById(1L);
+        verify(transferService).getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
+    }
+
+    @Test
+    void returnsOkWithEmptyContentWhenTransferHistoryDoesNotExist() throws Exception {
+        when(userRepository.existsById(1L)).thenReturn(true);
+        when(transferService.getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20))
+                .thenReturn(new TransferHistoryResponse(List.of(), 0, 20, false));
+
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("direction", "SENT"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content", hasSize(0)))
+                .andExpect(jsonPath("$.page").value(0))
+                .andExpect(jsonPath("$.size").value(20))
+                .andExpect(jsonPath("$.hasNext").value(false))
+                .andExpect(jsonPath("$.*", hasSize(4)));
+
+        verify(userRepository).existsById(1L);
+        verify(transferService).getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20);
+    }
+
+    @Test
+    void returnsInvalidRequestWhenDirectionIsInvalidForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("direction", "INVALID"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsInvalidRequestWhenPageTypeDoesNotMatchForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("page", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsInvalidRequestWhenPageIsNegativeForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("page", "-1"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsInvalidRequestWhenSizeTypeDoesNotMatchForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("size", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsInvalidRequestWhenSizeIsZeroForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("size", "0"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
+    }
+
+    @Test
+    void returnsInvalidRequestWhenSizeExceedsMaximumForGetTransferHistory() throws Exception {
+        mockMvc.perform(get(TRANSFER_URL)
+                        .header("X-USER-ID", VALID_X_USER_ID)
+                        .param("size", "101"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
+                .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
+                .andExpect(jsonPath("$.*", hasSize(2)));
+
+        verifyNoInteractions(userRepository, transferService);
     }
 
     @Test
