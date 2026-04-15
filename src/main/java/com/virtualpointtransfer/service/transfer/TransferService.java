@@ -1,15 +1,23 @@
 package com.virtualpointtransfer.service.transfer;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryContentResponse;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryResponse;
 import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
@@ -29,6 +37,18 @@ public class TransferService {
     private final UserRepository userRepository;
     private final TransferExecutionService transferExecutionService;
     private final TransferPostProcessService transferPostProcessService;
+
+    @Transactional(readOnly = true)
+    public TransferHistoryResponse getTransferHistory(Long userId, TransferHistoryDirection direction,
+            int page, int size) {
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+        Slice<Transfer> transferSlice = findTransferHistory(userId, direction, pageable);
+        List<TransferHistoryContentResponse> content = transferSlice.getContent().stream()
+                .map(transfer -> toTransferHistoryContentResponse(userId, transfer))
+                .toList();
+
+        return new TransferHistoryResponse(content, page, size, transferSlice.hasNext());
+    }
 
     public TransferResult transfer(Long senderUserId, Long receiverUserId, Long amount, String idempotencyKey) {
         Optional<TransferRequest> existingRequest = findTransferRequest(senderUserId, idempotencyKey);
@@ -151,5 +171,41 @@ public class TransferService {
 
     private TransferResult throwPayloadMismatch() {
         throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_PAYLOAD_MISMATCH);
+    }
+
+    private Slice<Transfer> findTransferHistory(Long userId, TransferHistoryDirection direction, Pageable pageable) {
+        return switch (direction) {
+            case ALL -> transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(userId, userId, pageable);
+            case SENT -> transferRepository.findBySenderWalletUserId(userId, pageable);
+            case RECEIVED -> transferRepository.findByReceiverWalletUserId(userId, pageable);
+        };
+    }
+
+    private TransferHistoryContentResponse toTransferHistoryContentResponse(Long userId, Transfer transfer) {
+        Long senderUserId = transfer.getSenderWallet().getUser().getId();
+        Long receiverUserId = transfer.getReceiverWallet().getUser().getId();
+
+        if (Objects.equals(senderUserId, userId)) {
+            return new TransferHistoryContentResponse(
+                    transfer.getId(),
+                    TransferHistoryDirection.SENT,
+                    receiverUserId,
+                    transfer.getAmount(),
+                    transfer.getCreatedAt()
+            );
+        }
+
+        if (Objects.equals(receiverUserId, userId)) {
+            return new TransferHistoryContentResponse(
+                    transfer.getId(),
+                    TransferHistoryDirection.RECEIVED,
+                    senderUserId,
+                    transfer.getAmount(),
+                    transfer.getCreatedAt()
+            );
+        }
+
+        log.error("사용자와 무관한 송금 이력이 반환되었습니다. userId={}, transferId={}", userId, transfer.getId());
+        throw new ApiException(ErrorCode.INTERNAL_SERVER_ERROR);
     }
 }

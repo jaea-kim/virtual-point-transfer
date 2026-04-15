@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 
+import jakarta.validation.ConstraintViolationException;
 import lombok.extern.slf4j.Slf4j;
 
 @Slf4j
@@ -20,7 +21,8 @@ public class CommonExceptionHandler {
             MethodArgumentNotValidException.class,
             MethodArgumentTypeMismatchException.class,
             MissingServletRequestParameterException.class,
-            BindException.class
+            BindException.class,
+            ConstraintViolationException.class
     })
     public ResponseEntity<ErrorResponse> handleInvalidRequestException(Exception exception) {
         log.debug("잘못된 요청 예외가 발생했습니다.", exception);

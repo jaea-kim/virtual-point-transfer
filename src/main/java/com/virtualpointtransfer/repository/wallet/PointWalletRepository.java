@@ -16,6 +16,9 @@ public interface PointWalletRepository extends JpaRepository<PointWallet, Long> 
     @Query("select pointWallet.id from PointWallet pointWallet where pointWallet.user.id = :userId")
     Optional<Long> findWalletIdByUserId(@Param("userId") Long userId);
 
+    @Query("select pointWallet.balance from PointWallet pointWallet where pointWallet.user.id = :userId")
+    Optional<Long> findBalanceByUserId(@Param("userId") Long userId);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select pointWallet from PointWallet pointWallet where pointWallet.id = :walletId")
     Optional<PointWallet> findLockedById(@Param("walletId") Long walletId);

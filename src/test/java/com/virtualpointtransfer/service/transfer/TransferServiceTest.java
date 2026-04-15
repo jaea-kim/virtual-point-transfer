@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -17,6 +18,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.SliceImpl;
+import org.springframework.data.domain.Sort;
 
 import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
@@ -24,6 +28,8 @@ import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
 import com.virtualpointtransfer.domain.transfer.TransferRequestStatus;
 import com.virtualpointtransfer.domain.user.User;
+import com.virtualpointtransfer.domain.wallet.PointWallet;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryResponse;
 import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
@@ -330,6 +336,117 @@ class TransferServiceTest {
         verify(transferPostProcessService, never()).complete(any());
     }
 
+    @Test
+    @DisplayName("ALL 조회는 송금과 수취 이력을 함께 반환하고 정렬과 hasNext를 반영한다")
+    void returnsTransferHistoryForAllDirectionWithSortHasNextAndCounterpartyMapping() {
+        // given: 로그인 사용자 기준 SENT/RECEIVED 이력이 함께 존재하고 다음 페이지가 있다.
+        Transfer sentTransfer = transfer(200L, 1L, 2L, 1000L,
+                LocalDateTime.of(2026, 4, 15, 10, 0), 9000L);
+        Transfer receivedTransfer = transfer(199L, 3L, 1L, 500L,
+                LocalDateTime.of(2026, 4, 15, 9, 0), 9500L);
+        ArgumentCaptor<org.springframework.data.domain.Pageable> pageableCaptor =
+                ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+
+        when(transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)
+        )).thenReturn(new SliceImpl<>(List.of(sentTransfer, receivedTransfer),
+                PageRequest.of(0, 20), true));
+
+        // when: ALL direction으로 송금 이력을 조회한다.
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
+
+        // then: direction, counterpartyUserId, hasNext, 정렬 조건이 올바르게 반영되어야 한다.
+        verify(transferRepository).findBySenderWalletUserIdOrReceiverWalletUserId(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                pageableCaptor.capture()
+        );
+        assertThat(pageableCaptor.getValue()).isEqualTo(PageRequest.of(0, 20,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
+        assertThat(response.content()).hasSize(2);
+        assertThat(response.content().get(0).direction()).isEqualTo(TransferHistoryDirection.SENT);
+        assertThat(response.content().get(0).counterpartyUserId()).isEqualTo(2L);
+        assertThat(response.content().get(0).transferredAt()).isEqualTo(LocalDateTime.of(2026, 4, 15, 10, 0));
+        assertThat(response.content().get(1).direction()).isEqualTo(TransferHistoryDirection.RECEIVED);
+        assertThat(response.content().get(1).counterpartyUserId()).isEqualTo(3L);
+        assertThat(response.page()).isEqualTo(0);
+        assertThat(response.size()).isEqualTo(20);
+        assertThat(response.hasNext()).isTrue();
+    }
+
+    @Test
+    @DisplayName("SENT 조회는 보낸 송금 이력만 반환한다")
+    void returnsTransferHistoryForSentDirectionUsingSentRepositoryPath() {
+        // given: 로그인 사용자가 보낸 성공 이력만 존재한다.
+        Transfer sentTransfer = transfer(210L, 1L, 2L, 1000L,
+                LocalDateTime.of(2026, 4, 15, 10, 0), 9000L);
+
+        when(transferRepository.findBySenderWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new SliceImpl<>(List.of(sentTransfer), PageRequest.of(0, 20), false));
+
+        // when: SENT direction으로 송금 이력을 조회한다.
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20);
+
+        // then: sender 기준 repository 경로를 사용하고 상대 사용자 ID는 receiver user id여야 한다.
+        verify(transferRepository).findBySenderWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class));
+        assertThat(response.content()).singleElement()
+                .satisfies(content -> {
+                    assertThat(content.direction()).isEqualTo(TransferHistoryDirection.SENT);
+                    assertThat(content.counterpartyUserId()).isEqualTo(2L);
+                });
+        assertThat(response.hasNext()).isFalse();
+    }
+
+    @Test
+    @DisplayName("RECEIVED 조회는 받은 송금 이력만 반환한다")
+    void returnsTransferHistoryForReceivedDirectionUsingReceivedRepositoryPath() {
+        // given: 로그인 사용자가 받은 성공 이력만 존재한다.
+        Transfer receivedTransfer = transfer(211L, 3L, 1L, 500L,
+                LocalDateTime.of(2026, 4, 15, 10, 0), 9500L);
+
+        when(transferRepository.findByReceiverWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new SliceImpl<>(List.of(receivedTransfer), PageRequest.of(0, 20), false));
+
+        // when: RECEIVED direction으로 송금 이력을 조회한다.
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.RECEIVED, 0,
+                20);
+
+        // then: receiver 기준 repository 경로를 사용하고 상대 사용자 ID는 sender user id여야 한다.
+        verify(transferRepository).findByReceiverWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class));
+        assertThat(response.content()).singleElement()
+                .satisfies(content -> {
+                    assertThat(content.direction()).isEqualTo(TransferHistoryDirection.RECEIVED);
+                    assertThat(content.counterpartyUserId()).isEqualTo(3L);
+                });
+        assertThat(response.hasNext()).isFalse();
+    }
+
+    @Test
+    @DisplayName("조회할 성공 이력이 없으면 빈 목록을 반환한다")
+    void returnsEmptyTransferHistoryWhenNoSuccessfulTransferExists() {
+        // given: 조회 가능한 성공 이력이 없다.
+        when(transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)
+        )).thenReturn(new SliceImpl<>(List.of(), PageRequest.of(0, 20), false));
+
+        // when: ALL direction으로 송금 이력을 조회한다.
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
+
+        // then: 빈 목록과 hasNext=false로 응답이 조립되어야 한다.
+        assertThat(response.content()).isEmpty();
+        assertThat(response.page()).isEqualTo(0);
+        assertThat(response.size()).isEqualTo(20);
+        assertThat(response.hasNext()).isFalse();
+    }
+
     private TransferRequest transferRequest(
             Long requestId,
             Long userId,
@@ -365,6 +482,24 @@ class TransferServiceTest {
         setField(transfer, "senderBalanceAfter", senderBalanceAfter);
         setField(transfer, "createdAt", createdAt);
         return transfer;
+    }
+
+    private Transfer transfer(Long transferId, Long senderUserId, Long receiverUserId, Long amount,
+            LocalDateTime createdAt, Long senderBalanceAfter) {
+        Transfer transfer = instantiate(Transfer.class);
+        setField(transfer, "id", transferId);
+        setField(transfer, "senderWallet", pointWallet(senderUserId));
+        setField(transfer, "receiverWallet", pointWallet(receiverUserId));
+        setField(transfer, "amount", amount);
+        setField(transfer, "senderBalanceAfter", senderBalanceAfter);
+        setField(transfer, "createdAt", createdAt);
+        return transfer;
+    }
+
+    private PointWallet pointWallet(Long userId) {
+        PointWallet pointWallet = instantiate(PointWallet.class);
+        setField(pointWallet, "user", userReference(userId));
+        return pointWallet;
     }
 
     private <T> T instantiate(Class<T> type) {
