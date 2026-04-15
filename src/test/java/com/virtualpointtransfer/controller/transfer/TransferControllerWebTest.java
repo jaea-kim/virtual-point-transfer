@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.time.LocalDateTime;
 import java.util.List;
 
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
@@ -69,13 +70,18 @@ class TransferControllerWebTest {
     }
 
     @Test
+    @DisplayName("X-USER-ID 헤더가 없으면 송금 이력 조회는 401을 반환한다")
     void returnsUnauthorizedWhenXUserIdHeaderIsMissingForGetTransferHistory() throws Exception {
+        // given: 인증 헤더가 없다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL))
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.code").value("UNAUTHORIZED"))
                 .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 401 UNAUTHORIZED 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 
@@ -96,7 +102,11 @@ class TransferControllerWebTest {
     }
 
     @Test
+    @DisplayName("X-USER-ID 헤더가 숫자가 아니면 송금 이력 조회는 401을 반환한다")
     void returnsUnauthorizedWhenXUserIdHeaderIsNotNumericForGetTransferHistory() throws Exception {
+        // given: X-USER-ID 헤더가 숫자가 아니다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", "abc"))
                 .andExpect(status().isUnauthorized())
@@ -104,6 +114,7 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 401 UNAUTHORIZED 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(transferService);
         verify(userRepository, never()).existsById(org.mockito.ArgumentMatchers.anyLong());
     }
@@ -127,9 +138,12 @@ class TransferControllerWebTest {
     }
 
     @Test
+    @DisplayName("인증 사용자 정보가 없으면 송금 이력 조회는 401을 반환한다")
     void returnsUnauthorizedWhenUserDoesNotExistForGetTransferHistory() throws Exception {
+        // given: 인증 헤더는 있지만 해당 사용자가 존재하지 않는다.
         when(userRepository.existsById(1L)).thenReturn(false);
 
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID))
                 .andExpect(status().isUnauthorized())
@@ -137,12 +151,15 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("인증에 실패했습니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 401 UNAUTHORIZED 로 처리되고 조회 서비스는 호출되지 않아야 한다.
         verify(userRepository).existsById(1L);
         verifyNoInteractions(transferService);
     }
 
     @Test
+    @DisplayName("쿼리 파라미터가 없으면 기본값으로 전체 송금 이력을 조회한다")
     void returnsOkWithDefaultParametersWhenGetTransferHistoryQueryParametersAreOmitted() throws Exception {
+        // given: 기본 direction/page/size 에 해당하는 조회 결과가 존재한다.
         when(userRepository.existsById(1L)).thenReturn(true);
         when(transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20))
                 .thenReturn(new TransferHistoryResponse(List.of(
@@ -155,6 +172,7 @@ class TransferControllerWebTest {
                         )
                 ), 0, 20, false));
 
+        // when: 쿼리 파라미터 없이 GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID))
                 .andExpect(status().isOk())
@@ -169,16 +187,20 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.hasNext").value(false))
                 .andExpect(jsonPath("$.*", hasSize(4)));
 
+        // then: 기본값 ALL / 0 / 20 이 적용된 정상 응답 구조를 반환해야 한다.
         verify(userRepository).existsById(1L);
         verify(transferService).getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
     }
 
     @Test
+    @DisplayName("송금 이력이 없으면 빈 목록으로 조회한다")
     void returnsOkWithEmptyContentWhenTransferHistoryDoesNotExist() throws Exception {
+        // given: direction=SENT 조건의 조회 결과가 비어 있다.
         when(userRepository.existsById(1L)).thenReturn(true);
         when(transferService.getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20))
                 .thenReturn(new TransferHistoryResponse(List.of(), 0, 20, false));
 
+        // when: GET /api/transfers?direction=SENT 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("direction", "SENT"))
@@ -189,12 +211,17 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.hasNext").value(false))
                 .andExpect(jsonPath("$.*", hasSize(4)));
 
+        // then: 빈 content 와 hasNext=false 를 포함한 정상 응답 구조를 반환해야 한다.
         verify(userRepository).existsById(1L);
         verify(transferService).getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20);
     }
 
     @Test
+    @DisplayName("허용되지 않은 direction 값이면 송금 이력 조회는 400을 반환한다")
     void returnsInvalidRequestWhenDirectionIsInvalidForGetTransferHistory() throws Exception {
+        // given: direction 파라미터가 허용된 enum 값이 아니다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("direction", "INVALID"))
@@ -203,11 +230,16 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 400 INVALID_REQUEST 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 
     @Test
+    @DisplayName("page가 숫자가 아니면 송금 이력 조회는 400을 반환한다")
     void returnsInvalidRequestWhenPageTypeDoesNotMatchForGetTransferHistory() throws Exception {
+        // given: page 파라미터가 숫자로 변환될 수 없다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("page", "abc"))
@@ -216,11 +248,16 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 400 INVALID_REQUEST 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 
     @Test
+    @DisplayName("page가 0보다 작으면 송금 이력 조회는 400을 반환한다")
     void returnsInvalidRequestWhenPageIsNegativeForGetTransferHistory() throws Exception {
+        // given: page 파라미터가 0 미만이다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("page", "-1"))
@@ -229,11 +266,16 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 400 INVALID_REQUEST 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 
     @Test
+    @DisplayName("size가 숫자가 아니면 송금 이력 조회는 400을 반환한다")
     void returnsInvalidRequestWhenSizeTypeDoesNotMatchForGetTransferHistory() throws Exception {
+        // given: size 파라미터가 숫자로 변환될 수 없다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("size", "abc"))
@@ -242,11 +284,16 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 400 INVALID_REQUEST 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 
     @Test
+    @DisplayName("size가 1보다 작으면 송금 이력 조회는 400을 반환한다")
     void returnsInvalidRequestWhenSizeIsZeroForGetTransferHistory() throws Exception {
+        // given: size 파라미터가 허용 범위(1 이상)를 벗어난다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("size", "0"))
@@ -255,11 +302,16 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 400 INVALID_REQUEST 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 
     @Test
+    @DisplayName("size가 100을 초과하면 송금 이력 조회는 400을 반환한다")
     void returnsInvalidRequestWhenSizeExceedsMaximumForGetTransferHistory() throws Exception {
+        // given: size 파라미터가 허용 범위(100 이하)를 초과한다.
+
+        // when: GET /api/transfers 를 호출한다.
         mockMvc.perform(get(TRANSFER_URL)
                         .header("X-USER-ID", VALID_X_USER_ID)
                         .param("size", "101"))
@@ -268,6 +320,7 @@ class TransferControllerWebTest {
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
                 .andExpect(jsonPath("$.*", hasSize(2)));
 
+        // then: 400 INVALID_REQUEST 와 공통 에러 응답 구조를 반환해야 한다.
         verifyNoInteractions(userRepository, transferService);
     }
 

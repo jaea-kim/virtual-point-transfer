@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -292,7 +293,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("ALL 조회는 송금과 수취 이력을 함께 반환하고 정렬과 hasNext를 반영한다")
     void returnsTransferHistoryForAllDirectionWithSortHasNextAndCounterpartyMapping() {
+        // given: 로그인 사용자 기준 SENT/RECEIVED 이력이 함께 존재하고 다음 페이지가 있다.
         Transfer sentTransfer = transfer(200L, 1L, 2L, 1000L,
                 LocalDateTime.of(2026, 4, 15, 10, 0), 9000L);
         Transfer receivedTransfer = transfer(199L, 3L, 1L, 500L,
@@ -307,8 +310,10 @@ class TransferServiceTest {
         )).thenReturn(new SliceImpl<>(List.of(sentTransfer, receivedTransfer),
                 PageRequest.of(0, 20), true));
 
+        // when: ALL direction으로 송금 이력을 조회한다.
         TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
 
+        // then: direction, counterpartyUserId, hasNext, 정렬 조건이 올바르게 반영되어야 한다.
         verify(transferRepository).findBySenderWalletUserIdOrReceiverWalletUserId(
                 org.mockito.ArgumentMatchers.eq(1L),
                 org.mockito.ArgumentMatchers.eq(1L),
@@ -328,7 +333,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("SENT 조회는 보낸 송금 이력만 반환한다")
     void returnsTransferHistoryForSentDirectionUsingSentRepositoryPath() {
+        // given: 로그인 사용자가 보낸 성공 이력만 존재한다.
         Transfer sentTransfer = transfer(210L, 1L, 2L, 1000L,
                 LocalDateTime.of(2026, 4, 15, 10, 0), 9000L);
 
@@ -336,8 +343,10 @@ class TransferServiceTest {
                 any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new SliceImpl<>(List.of(sentTransfer), PageRequest.of(0, 20), false));
 
+        // when: SENT direction으로 송금 이력을 조회한다.
         TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20);
 
+        // then: sender 기준 repository 경로를 사용하고 상대 사용자 ID는 receiver user id여야 한다.
         verify(transferRepository).findBySenderWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
                 any(org.springframework.data.domain.Pageable.class));
         assertThat(response.content()).singleElement()
@@ -349,7 +358,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("RECEIVED 조회는 받은 송금 이력만 반환한다")
     void returnsTransferHistoryForReceivedDirectionUsingReceivedRepositoryPath() {
+        // given: 로그인 사용자가 받은 성공 이력만 존재한다.
         Transfer receivedTransfer = transfer(211L, 3L, 1L, 500L,
                 LocalDateTime.of(2026, 4, 15, 10, 0), 9500L);
 
@@ -357,9 +368,11 @@ class TransferServiceTest {
                 any(org.springframework.data.domain.Pageable.class)))
                 .thenReturn(new SliceImpl<>(List.of(receivedTransfer), PageRequest.of(0, 20), false));
 
+        // when: RECEIVED direction으로 송금 이력을 조회한다.
         TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.RECEIVED, 0,
                 20);
 
+        // then: receiver 기준 repository 경로를 사용하고 상대 사용자 ID는 sender user id여야 한다.
         verify(transferRepository).findByReceiverWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
                 any(org.springframework.data.domain.Pageable.class));
         assertThat(response.content()).singleElement()
@@ -371,15 +384,19 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("조회할 성공 이력이 없으면 빈 목록을 반환한다")
     void returnsEmptyTransferHistoryWhenNoSuccessfulTransferExists() {
+        // given: 조회 가능한 성공 이력이 없다.
         when(transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(
                 org.mockito.ArgumentMatchers.eq(1L),
                 org.mockito.ArgumentMatchers.eq(1L),
                 any(org.springframework.data.domain.Pageable.class)
         )).thenReturn(new SliceImpl<>(List.of(), PageRequest.of(0, 20), false));
 
+        // when: ALL direction으로 송금 이력을 조회한다.
         TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
 
+        // then: 빈 목록과 hasNext=false로 응답이 조립되어야 한다.
         assertThat(response.content()).isEmpty();
         assertThat(response.page()).isEqualTo(0);
         assertThat(response.size()).isEqualTo(20);
