@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -16,6 +17,9 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.SliceImpl;
+import org.springframework.data.domain.Sort;
 
 import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
@@ -23,6 +27,8 @@ import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
 import com.virtualpointtransfer.domain.transfer.TransferRequestStatus;
 import com.virtualpointtransfer.domain.user.User;
+import com.virtualpointtransfer.domain.wallet.PointWallet;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryResponse;
 import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
 import com.virtualpointtransfer.repository.user.UserRepository;
@@ -285,6 +291,101 @@ class TransferServiceTest {
         verify(transferPostProcessService, never()).complete(any());
     }
 
+    @Test
+    void returnsTransferHistoryForAllDirectionWithSortHasNextAndCounterpartyMapping() {
+        Transfer sentTransfer = transfer(200L, 1L, 2L, 1000L,
+                LocalDateTime.of(2026, 4, 15, 10, 0), 9000L);
+        Transfer receivedTransfer = transfer(199L, 3L, 1L, 500L,
+                LocalDateTime.of(2026, 4, 15, 9, 0), 9500L);
+        ArgumentCaptor<org.springframework.data.domain.Pageable> pageableCaptor =
+                ArgumentCaptor.forClass(org.springframework.data.domain.Pageable.class);
+
+        when(transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)
+        )).thenReturn(new SliceImpl<>(List.of(sentTransfer, receivedTransfer),
+                PageRequest.of(0, 20), true));
+
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
+
+        verify(transferRepository).findBySenderWalletUserIdOrReceiverWalletUserId(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                pageableCaptor.capture()
+        );
+        assertThat(pageableCaptor.getValue()).isEqualTo(PageRequest.of(0, 20,
+                Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id"))));
+        assertThat(response.content()).hasSize(2);
+        assertThat(response.content().get(0).direction()).isEqualTo(TransferHistoryDirection.SENT);
+        assertThat(response.content().get(0).counterpartyUserId()).isEqualTo(2L);
+        assertThat(response.content().get(0).transferredAt()).isEqualTo(LocalDateTime.of(2026, 4, 15, 10, 0));
+        assertThat(response.content().get(1).direction()).isEqualTo(TransferHistoryDirection.RECEIVED);
+        assertThat(response.content().get(1).counterpartyUserId()).isEqualTo(3L);
+        assertThat(response.page()).isEqualTo(0);
+        assertThat(response.size()).isEqualTo(20);
+        assertThat(response.hasNext()).isTrue();
+    }
+
+    @Test
+    void returnsTransferHistoryForSentDirectionUsingSentRepositoryPath() {
+        Transfer sentTransfer = transfer(210L, 1L, 2L, 1000L,
+                LocalDateTime.of(2026, 4, 15, 10, 0), 9000L);
+
+        when(transferRepository.findBySenderWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new SliceImpl<>(List.of(sentTransfer), PageRequest.of(0, 20), false));
+
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.SENT, 0, 20);
+
+        verify(transferRepository).findBySenderWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class));
+        assertThat(response.content()).singleElement()
+                .satisfies(content -> {
+                    assertThat(content.direction()).isEqualTo(TransferHistoryDirection.SENT);
+                    assertThat(content.counterpartyUserId()).isEqualTo(2L);
+                });
+        assertThat(response.hasNext()).isFalse();
+    }
+
+    @Test
+    void returnsTransferHistoryForReceivedDirectionUsingReceivedRepositoryPath() {
+        Transfer receivedTransfer = transfer(211L, 3L, 1L, 500L,
+                LocalDateTime.of(2026, 4, 15, 10, 0), 9500L);
+
+        when(transferRepository.findByReceiverWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)))
+                .thenReturn(new SliceImpl<>(List.of(receivedTransfer), PageRequest.of(0, 20), false));
+
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.RECEIVED, 0,
+                20);
+
+        verify(transferRepository).findByReceiverWalletUserId(org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class));
+        assertThat(response.content()).singleElement()
+                .satisfies(content -> {
+                    assertThat(content.direction()).isEqualTo(TransferHistoryDirection.RECEIVED);
+                    assertThat(content.counterpartyUserId()).isEqualTo(3L);
+                });
+        assertThat(response.hasNext()).isFalse();
+    }
+
+    @Test
+    void returnsEmptyTransferHistoryWhenNoSuccessfulTransferExists() {
+        when(transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(
+                org.mockito.ArgumentMatchers.eq(1L),
+                org.mockito.ArgumentMatchers.eq(1L),
+                any(org.springframework.data.domain.Pageable.class)
+        )).thenReturn(new SliceImpl<>(List.of(), PageRequest.of(0, 20), false));
+
+        TransferHistoryResponse response = transferService.getTransferHistory(1L, TransferHistoryDirection.ALL, 0, 20);
+
+        assertThat(response.content()).isEmpty();
+        assertThat(response.page()).isEqualTo(0);
+        assertThat(response.size()).isEqualTo(20);
+        assertThat(response.hasNext()).isFalse();
+    }
+
     private TransferRequest transferRequest(
             Long requestId,
             Long userId,
@@ -320,6 +421,24 @@ class TransferServiceTest {
         setField(transfer, "senderBalanceAfter", senderBalanceAfter);
         setField(transfer, "createdAt", createdAt);
         return transfer;
+    }
+
+    private Transfer transfer(Long transferId, Long senderUserId, Long receiverUserId, Long amount,
+            LocalDateTime createdAt, Long senderBalanceAfter) {
+        Transfer transfer = instantiate(Transfer.class);
+        setField(transfer, "id", transferId);
+        setField(transfer, "senderWallet", pointWallet(senderUserId));
+        setField(transfer, "receiverWallet", pointWallet(receiverUserId));
+        setField(transfer, "amount", amount);
+        setField(transfer, "senderBalanceAfter", senderBalanceAfter);
+        setField(transfer, "createdAt", createdAt);
+        return transfer;
+    }
+
+    private PointWallet pointWallet(Long userId) {
+        PointWallet pointWallet = instantiate(PointWallet.class);
+        setField(pointWallet, "user", userReference(userId));
+        return pointWallet;
     }
 
     private <T> T instantiate(Class<T> type) {
