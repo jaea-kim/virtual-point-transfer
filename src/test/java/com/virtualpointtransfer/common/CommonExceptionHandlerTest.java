@@ -102,10 +102,15 @@ class CommonExceptionHandlerTest {
     }
 
     @Test
+    @DisplayName("필수 요청 본문 필드가 없으면 INVALID_REQUEST를 반환한다")
     void returnsInvalidRequestWhenRequiredRequestBodyFieldIsMissing() throws Exception {
+        // given: receiverUserId 필드가 빠진 검증 대상 요청 본문을 준비한다.
+
+        // when: 필수 필드가 누락된 본문을 검증 request-body 엔드포인트로 전송한다.
         mockMvc.perform(post("/test/validated-request-body")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"amount\":1000}"))
+                // then: 공통 예외 처리기가 400 상태코드와 INVALID_REQUEST 응답 본문을 반환한다.
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
@@ -113,10 +118,15 @@ class CommonExceptionHandlerTest {
     }
 
     @Test
+    @DisplayName("요청 본문 금액이 양수가 아니면 INVALID_REQUEST를 반환한다")
     void returnsInvalidRequestWhenAmountIsNotPositive() throws Exception {
+        // given: amount가 0인 검증 대상 요청 본문을 준비한다.
+
+        // when: 유효하지 않은 금액 본문을 검증 request-body 엔드포인트로 전송한다.
         mockMvc.perform(post("/test/validated-request-body")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"receiverUserId\":2,\"amount\":0}"))
+                // then: 공통 예외 처리기가 400 상태코드와 INVALID_REQUEST 응답 본문을 반환한다.
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_REQUEST"))
                 .andExpect(jsonPath("$.message").value("잘못된 요청입니다."))
