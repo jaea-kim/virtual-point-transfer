@@ -1,15 +1,22 @@
 package com.virtualpointtransfer.service.transfer;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Slice;
+import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.virtualpointtransfer.common.ApiException;
 import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.transfer.Transfer;
 import com.virtualpointtransfer.domain.transfer.TransferRequest;
+import com.virtualpointtransfer.dto.transfer.TransferHistoryContentResponse;
 import com.virtualpointtransfer.dto.transfer.TransferHistoryResponse;
 import com.virtualpointtransfer.repository.transfer.TransferRepository;
 import com.virtualpointtransfer.repository.transfer.TransferRequestRepository;
@@ -31,11 +38,16 @@ public class TransferService {
     private final TransferExecutionService transferExecutionService;
     private final TransferPostProcessService transferPostProcessService;
 
+    @Transactional(readOnly = true)
     public TransferHistoryResponse getTransferHistory(Long userId, TransferHistoryDirection direction,
             int page, int size) {
-        // TODO userId + direction/page/size 기준으로 성공한 송금 이력 조회를 연결
-        // TODO 정렬은 transferredAt desc, transferredAt 동일 시 transferId desc를 적용
-        throw new UnsupportedOperationException("GET /api/transfers 조회 로직은 다음에 구현됩니다.");
+        Pageable pageable = PageRequest.of(page, size, Sort.by(Sort.Order.desc("createdAt"), Sort.Order.desc("id")));
+        Slice<Transfer> transferSlice = findTransferHistory(userId, direction, pageable);
+        List<TransferHistoryContentResponse> content = transferSlice.getContent().stream()
+                .map(transfer -> toTransferHistoryContentResponse(userId, transfer))
+                .toList();
+
+        return new TransferHistoryResponse(content, page, size, transferSlice.hasNext());
     }
 
     public TransferResult transfer(Long senderUserId, Long receiverUserId, Long amount, String idempotencyKey) {
@@ -159,5 +171,41 @@ public class TransferService {
 
     private TransferResult throwPayloadMismatch() {
         throw new ApiException(ErrorCode.IDEMPOTENCY_KEY_PAYLOAD_MISMATCH);
+    }
+
+    private Slice<Transfer> findTransferHistory(Long userId, TransferHistoryDirection direction, Pageable pageable) {
+        return switch (direction) {
+            case ALL -> transferRepository.findBySenderWalletUserIdOrReceiverWalletUserId(userId, userId, pageable);
+            case SENT -> transferRepository.findBySenderWalletUserId(userId, pageable);
+            case RECEIVED -> transferRepository.findByReceiverWalletUserId(userId, pageable);
+        };
+    }
+
+    private TransferHistoryContentResponse toTransferHistoryContentResponse(Long userId, Transfer transfer) {
+        Long senderUserId = transfer.getSenderWallet().getUser().getId();
+        Long receiverUserId = transfer.getReceiverWallet().getUser().getId();
+
+        if (Objects.equals(senderUserId, userId)) {
+            return new TransferHistoryContentResponse(
+                    transfer.getId(),
+                    TransferHistoryDirection.SENT,
+                    receiverUserId,
+                    transfer.getAmount(),
+                    transfer.getCreatedAt()
+            );
+        }
+
+        if (Objects.equals(receiverUserId, userId)) {
+            return new TransferHistoryContentResponse(
+                    transfer.getId(),
+                    TransferHistoryDirection.RECEIVED,
+                    senderUserId,
+                    transfer.getAmount(),
+                    transfer.getCreatedAt()
+            );
+        }
+
+        log.error("사용자와 무관한 송금 이력이 반환되었습니다. userId={}, transferId={}", userId, transfer.getId());
+        throw new ApiException(ErrorCode.INTERNAL_SERVER_ERROR);
     }
 }
