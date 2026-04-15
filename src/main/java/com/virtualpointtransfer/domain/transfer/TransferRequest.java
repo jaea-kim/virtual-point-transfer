@@ -1,6 +1,7 @@
 package com.virtualpointtransfer.domain.transfer;
 
 import java.time.LocalDateTime;
+import java.util.Objects;
 
 import com.virtualpointtransfer.domain.user.User;
 
@@ -63,4 +64,32 @@ public class TransferRequest {
 
     @Column(name = "updated_at", nullable = false, columnDefinition = "DATETIME(6)")
     private LocalDateTime updatedAt;
+
+    public static TransferRequest create(User user, String idempotencyKey, User receiverUser,
+            Long amount, LocalDateTime requestedAt) {
+        TransferRequest transferRequest = new TransferRequest();
+        transferRequest.user = user;
+        transferRequest.idempotencyKey = idempotencyKey;
+        transferRequest.receiverUser = receiverUser;
+        transferRequest.amount = amount;
+        transferRequest.status = TransferRequestStatus.PROCESSING;
+        transferRequest.createdAt = requestedAt;
+        transferRequest.updatedAt = requestedAt;
+        return transferRequest;
+    }
+
+    public boolean hasSamePayload(Long receiverUserId, Long amount) {
+        return Objects.equals(this.receiverUser.getId(), receiverUserId)
+                && Objects.equals(this.amount, amount);
+    }
+
+    public void markCompleted(LocalDateTime processedAt) {
+        this.status = TransferRequestStatus.COMPLETED;
+        this.updatedAt = processedAt;
+    }
+
+    public void markFailed(LocalDateTime processedAt) {
+        this.status = TransferRequestStatus.FAILED;
+        this.updatedAt = processedAt;
+    }
 }

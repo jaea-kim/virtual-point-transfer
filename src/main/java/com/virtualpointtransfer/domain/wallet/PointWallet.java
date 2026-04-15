@@ -2,6 +2,8 @@ package com.virtualpointtransfer.domain.wallet;
 
 import java.time.LocalDateTime;
 
+import com.virtualpointtransfer.common.ApiException;
+import com.virtualpointtransfer.common.ErrorCode;
 import com.virtualpointtransfer.domain.user.User;
 
 import jakarta.persistence.Column;
@@ -44,4 +46,17 @@ public class PointWallet {
 
     @Column(name = "updated_at", nullable = false, columnDefinition = "DATETIME(6)")
     private LocalDateTime updatedAt;
+
+    public void debit(Long amount, LocalDateTime updatedAt) {
+        if (balance < amount) {
+            throw new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
+        }
+        this.balance = Math.subtractExact(balance, amount);
+        this.updatedAt = updatedAt;
+    }
+
+    public void credit(Long amount, LocalDateTime updatedAt) {
+        this.balance = Math.addExact(balance, amount);
+        this.updatedAt = updatedAt;
+    }
 }
