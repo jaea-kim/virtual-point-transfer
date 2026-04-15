@@ -11,6 +11,7 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -45,7 +46,9 @@ class TransferExecutionServiceTest {
     }
 
     @Test
+    @DisplayName("지갑 락을 작은 ID 순서로 획득하고 송금 이력을 저장한다")
     void locksWalletsInAscendingWalletIdOrderAndPersistsTransfer() {
+        // given: 송금 요청과 송신자/수신자 지갑, 그리고 지갑 ID 조회 결과를 준비한다.
         TransferRequest transferRequest = transferRequest(10L, 5L, 2L, 1000L);
         PointWallet senderWallet = wallet(202L, 5L, 5000L);
         PointWallet receiverWallet = wallet(101L, 2L, 3000L);
@@ -61,8 +64,10 @@ class TransferExecutionServiceTest {
                     return transfer;
                 });
 
+        // when: 송금 본체 실행 서비스를 호출한다.
         TransferExecution execution = transferExecutionService.execute(transferRequest);
 
+        // then: 지갑은 오름차순으로 락이 걸리고 잔액과 송금 이력이 기대대로 반영된다.
         InOrder inOrder = inOrder(pointWalletRepository);
         inOrder.verify(pointWalletRepository).findWalletIdByUserId(5L);
         inOrder.verify(pointWalletRepository).findWalletIdByUserId(2L);
@@ -82,7 +87,9 @@ class TransferExecutionServiceTest {
     }
 
     @Test
+    @DisplayName("송신자 잔액이 부족하면 INSUFFICIENT_BALANCE를 반환한다")
     void throwsInsufficientBalanceApiExceptionWhenSenderBalanceIsTooLow() {
+        // given: 송금 금액이 송신자 잔액보다 큰 요청과 잠금 대상 지갑을 준비한다.
         TransferRequest transferRequest = transferRequest(11L, 5L, 2L, 6000L);
         PointWallet senderWallet = wallet(202L, 5L, 5000L);
         PointWallet receiverWallet = wallet(101L, 2L, 3000L);
@@ -92,6 +99,7 @@ class TransferExecutionServiceTest {
         when(pointWalletRepository.findLockedById(101L)).thenReturn(Optional.of(receiverWallet));
         when(pointWalletRepository.findLockedById(202L)).thenReturn(Optional.of(senderWallet));
 
+        // when & then: 송금 실행 시 INSUFFICIENT_BALANCE ApiException이 발생한다.
         assertThatThrownBy(() -> transferExecutionService.execute(transferRequest))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -99,13 +107,16 @@ class TransferExecutionServiceTest {
     }
 
     @Test
+    @DisplayName("락 획득 실패는 CONCURRENCY_CONFLICT로 변환한다")
     void mapsLockAcquisitionFailureToConcurrencyConflict() {
+        // given: 지갑 조회 후 락 획득 과정에서 CannotAcquireLockException이 발생하도록 준비한다.
         TransferRequest transferRequest = transferRequest(12L, 5L, 2L, 1000L);
 
         when(pointWalletRepository.findWalletIdByUserId(5L)).thenReturn(Optional.of(202L));
         when(pointWalletRepository.findWalletIdByUserId(2L)).thenReturn(Optional.of(101L));
         when(pointWalletRepository.findLockedById(101L)).thenThrow(new CannotAcquireLockException("lock failed"));
 
+        // when & then: 송금 실행 시 CONCURRENCY_CONFLICT ApiException으로 매핑된다.
         assertThatThrownBy(() -> transferExecutionService.execute(transferRequest))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -113,11 +124,14 @@ class TransferExecutionServiceTest {
     }
 
     @Test
+    @DisplayName("필수 지갑이 없으면 INTERNAL_SERVER_ERROR를 반환한다")
     void mapsMissingWalletToInternalServerError() {
+        // given: 송신자 지갑 ID를 찾지 못하는 상태를 준비한다.
         TransferRequest transferRequest = transferRequest(13L, 5L, 2L, 1000L);
 
         when(pointWalletRepository.findWalletIdByUserId(5L)).thenReturn(Optional.empty());
 
+        // when & then: 송금 실행 시 INTERNAL_SERVER_ERROR ApiException이 발생한다.
         assertThatThrownBy(() -> transferExecutionService.execute(transferRequest))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")

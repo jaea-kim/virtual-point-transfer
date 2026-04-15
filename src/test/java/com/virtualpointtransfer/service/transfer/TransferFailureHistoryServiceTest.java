@@ -9,6 +9,7 @@ import static org.mockito.Mockito.when;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
@@ -39,12 +40,16 @@ class TransferFailureHistoryServiceTest {
     }
 
     @Test
+    @DisplayName("잔액 부족 실패는 INSUFFICIENT_BALANCE 이력으로 저장한다")
     void storesFailureHistoryForInsufficientBalance() {
+        // given: PROCESSING 상태의 송금 요청과 잔액 부족 예외를 준비한다.
         TransferRequest transferRequest = transferRequest(11L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
 
+        // when: 실패 이력을 저장한다.
         transferFailureHistoryService.saveFailureHistory(transferRequest, exception);
 
+        // then: 실패 이력에는 요청 정보와 INSUFFICIENT_BALANCE 코드가 기록된다.
         ArgumentCaptor<TransferFailure> captor = ArgumentCaptor.forClass(TransferFailure.class);
         verify(transferFailureRepository).save(captor.capture());
         assertThat(captor.getValue().getTransferRequest()).isSameAs(transferRequest);
@@ -53,12 +58,16 @@ class TransferFailureHistoryServiceTest {
     }
 
     @Test
+    @DisplayName("예상치 못한 DB 예외는 DATABASE_ERROR 이력으로 저장한다")
     void storesDatabaseErrorFailureHistoryWhenUnexpectedDatabaseExceptionOccurs() {
+        // given: PROCESSING 상태의 송금 요청과 DB 접근 실패 예외를 준비한다.
         TransferRequest transferRequest = transferRequest(12L, TransferRequestStatus.PROCESSING);
         DataAccessResourceFailureException exception = new DataAccessResourceFailureException("db failed");
 
+        // when: 실패 이력을 저장한다.
         transferFailureHistoryService.saveFailureHistory(transferRequest, exception);
 
+        // then: 실패 이력은 DATABASE_ERROR 코드와 원본 메시지를 기록한다.
         ArgumentCaptor<TransferFailure> captor = ArgumentCaptor.forClass(TransferFailure.class);
         verify(transferFailureRepository).save(captor.capture());
         assertThat(captor.getValue().getFailureCode()).isEqualTo(TransferFailureCode.DATABASE_ERROR);
@@ -66,51 +75,67 @@ class TransferFailureHistoryServiceTest {
     }
 
     @Test
+    @DisplayName("DB 원인이 없는 내부 오류는 APPLICATION_ERROR 이력으로 저장한다")
     void storesApplicationErrorFailureHistoryForInternalServerErrorWithoutDatabaseCause() {
+        // given: PROCESSING 상태의 송금 요청과 일반 INTERNAL_SERVER_ERROR 예외를 준비한다.
         TransferRequest transferRequest = transferRequest(13L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(ErrorCode.INTERNAL_SERVER_ERROR);
 
+        // when: 실패 이력을 저장한다.
         transferFailureHistoryService.saveFailureHistory(transferRequest, exception);
 
+        // then: 실패 이력은 APPLICATION_ERROR 코드로 저장된다.
         ArgumentCaptor<TransferFailure> captor = ArgumentCaptor.forClass(TransferFailure.class);
         verify(transferFailureRepository).save(captor.capture());
         assertThat(captor.getValue().getFailureCode()).isEqualTo(TransferFailureCode.APPLICATION_ERROR);
     }
 
     @Test
+    @DisplayName("실패 이력 저장 자체가 실패해도 예외를 외부로 던지지 않는다")
     void swallowsFailureHistoryPersistenceException() {
+        // given: 실패 이력 저장 시 DB 예외가 발생하도록 준비한다.
         TransferRequest transferRequest = transferRequest(14L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
         when(transferFailureRepository.save(any(TransferFailure.class)))
                 .thenThrow(new DataAccessResourceFailureException("failure history db failed"));
 
+        // when: 실패 이력을 저장한다.
         transferFailureHistoryService.saveFailureHistory(transferRequest, exception);
 
+        // then: 저장 시도는 수행되지만 예외는 외부로 전파되지 않는다.
         verify(transferFailureRepository).save(any(TransferFailure.class));
     }
 
     @Test
+    @DisplayName("내부 오류의 원인이 DB 예외면 DATABASE_ERROR 이력으로 저장한다")
     void mapsDatabaseCauseInsideInternalServerErrorToDatabaseError() {
+        // given: 원인 예외로 DB 접근 실패를 가진 INTERNAL_SERVER_ERROR를 준비한다.
         TransferRequest transferRequest = transferRequest(15L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(
                 ErrorCode.INTERNAL_SERVER_ERROR,
                 new DataAccessResourceFailureException("db cause")
         );
 
+        // when: 실패 이력을 저장한다.
         transferFailureHistoryService.saveFailureHistory(transferRequest, exception);
 
+        // then: 실패 이력은 DATABASE_ERROR 코드로 매핑된다.
         ArgumentCaptor<TransferFailure> captor = ArgumentCaptor.forClass(TransferFailure.class);
         verify(transferFailureRepository).save(captor.capture());
         assertThat(captor.getValue().getFailureCode()).isEqualTo(TransferFailureCode.DATABASE_ERROR);
     }
 
     @Test
+    @DisplayName("실패 이력 저장 대상이 아닌 ApiException은 저장을 건너뛴다")
     void swallowsUnexpectedApiExceptionFromFailureCodeMapping() {
+        // given: 실패 이력 저장 대상이 아닌 REQUEST_ALREADY_FAILED 예외를 준비한다.
         TransferRequest transferRequest = transferRequest(16L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(ErrorCode.REQUEST_ALREADY_FAILED);
 
+        // when: 실패 이력을 저장한다.
         transferFailureHistoryService.saveFailureHistory(transferRequest, exception);
 
+        // then: 저장 대상이 아니므로 실패 이력 저장은 호출되지 않는다.
         verify(transferFailureRepository, never()).save(any());
     }
 

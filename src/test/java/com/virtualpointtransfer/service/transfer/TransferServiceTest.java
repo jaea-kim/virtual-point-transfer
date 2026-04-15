@@ -66,7 +66,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("기존 요청이 없으면 PROCESSING 상태의 송금 요청을 새로 생성한다")
     void createsProcessingTransferRequestWhenNoExistingRequestExists() {
+        // given: 송신자/수신자 참조와 저장소 저장 동작을 준비한다.
         User sender = userReference(1L);
         User receiver = userReference(2L);
 
@@ -75,8 +77,10 @@ class TransferServiceTest {
         when(transferRequestRepository.save(any(TransferRequest.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
+        // when: 새 송금 요청을 생성한다.
         TransferRequest createdRequest = transferService.createNewRequest(1L, 2L, 1000L, "idem-key");
 
+        // then: 생성된 요청은 PROCESSING 상태와 요청 본문 정보를 그대로 가진다.
         assertThat(createdRequest.getStatus()).isEqualTo(TransferRequestStatus.PROCESSING);
         assertThat(createdRequest.getUser().getId()).isEqualTo(1L);
         assertThat(createdRequest.getReceiverUser().getId()).isEqualTo(2L);
@@ -90,31 +94,41 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("userId와 idempotencyKey로 기존 송금 요청을 조회한다")
     void findsExistingRequestByUserIdAndIdempotencyKey() {
+        // given: 이미 저장된 송금 요청이 존재하도록 준비한다.
         TransferRequest existingRequest = transferRequest(10L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.COMPLETED);
 
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
                 .thenReturn(Optional.of(existingRequest));
 
+        // when: 멱등성 키로 송금 요청을 조회한다.
         Optional<TransferRequest> foundRequest = transferService.findTransferRequest(1L, "idem-key");
 
+        // then: 조회 결과는 기존 요청을 그대로 반환한다.
         assertThat(foundRequest).containsSame(existingRequest);
     }
 
     @Test
+    @DisplayName("payload mismatch 여부는 수신자와 금액으로 판단한다")
     void detectsPayloadMismatchUsingReceiverIdAndAmount() {
+        // given: 기존 멱등 요청과 비교할 다른 수신자/금액 값을 준비한다.
         TransferRequest existingRequest = transferRequest(13L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.COMPLETED);
 
+        // when: 같은 키로 다른 payload와 같은 payload를 각각 비교한다.
         boolean payloadMismatch = transferService.isPayloadMismatch(existingRequest, 3L, 2000L);
 
+        // then: 수신자 또는 금액이 다르면 mismatch, 모두 같으면 mismatch가 아니다.
         assertThat(payloadMismatch).isTrue();
         assertThat(transferService.isPayloadMismatch(existingRequest, 2L, 1000L)).isFalse();
     }
 
     @Test
+    @DisplayName("신규 송금 요청이면 본체 실행 후 CREATED 결과를 반환한다")
     void executesTransferBodyWhenNewRequestIsCreated() {
+        // given: 수신자가 존재하고 신규 요청 생성 및 송금 실행이 성공하도록 준비한다.
         User sender = userReference(1L);
         User receiver = userReference(2L);
         TransferExecution execution = new TransferExecution(
@@ -133,8 +147,10 @@ class TransferServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(transferExecutionService.execute(any(TransferRequest.class))).thenReturn(execution);
 
+        // when: 신규 송금 요청을 처리한다.
         TransferResult result = transferService.transfer(1L, 2L, 1000L, "idem-key");
 
+        // then: CREATED 결과와 송금 결과 정보가 반환되고 성공 후처리가 호출된다.
         assertThat(result.resultType()).isEqualTo(TransferResultType.CREATED);
         assertThat(result.transferId()).isEqualTo(20L);
         assertThat(result.balanceAfter()).isEqualTo(9000L);
@@ -143,9 +159,12 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("신규 요청에서 자기 자신에게 송금하면 SELF_TRANSFER_NOT_ALLOWED를 반환한다")
     void rejectsSelfTransferAfterTransferRequestLookupWhenNoExistingRequestExists() {
+        // given: 같은 멱등성 키의 기존 요청은 없고 송신자와 수신자가 같은 상황을 준비한다.
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
 
+        // when & then: 자기 자신에게 송금하면 SELF_TRANSFER_NOT_ALLOWED 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 1L, 1000L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -157,10 +176,13 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("신규 요청에서 수신자가 없으면 RECEIVER_NOT_FOUND를 반환한다")
     void rejectsUnknownReceiverAfterTransferRequestLookupWhenNoExistingRequestExists() {
+        // given: 같은 멱등성 키의 기존 요청은 없고 수신자 사용자가 존재하지 않도록 준비한다.
         when(userRepository.existsById(2L)).thenReturn(false);
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
 
+        // when & then: 존재하지 않는 수신자로 송금하면 RECEIVER_NOT_FOUND 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -172,13 +194,16 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("기존 멱등 요청이 있으면 참가자 검증보다 payload mismatch를 먼저 확인한다")
     void checksPayloadMismatchBeforeParticipantValidationWhenRequestAlreadyExists() {
+        // given: 이미 완료된 멱등 요청이 있고 재요청 payload가 원본과 다르도록 준비한다.
         TransferRequest existingRequest = transferRequest(21L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.COMPLETED);
 
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
                 .thenReturn(Optional.of(existingRequest));
 
+        // when & then: 다른 payload로 재요청하면 IDEMPOTENCY_KEY_PAYLOAD_MISMATCH 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 999L, 2000L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -190,9 +215,12 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("신규 요청의 금액 한도를 초과하면 TRANSFER_AMOUNT_LIMIT_EXCEEDED를 반환한다")
     void rejectsAmountExceedingTransferLimitBeforeParticipantValidationWhenNoExistingRequestExists() {
+        // given: 같은 멱등성 키의 기존 요청은 없고 허용 한도를 넘는 송금 금액을 준비한다.
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key")).thenReturn(Optional.empty());
 
+        // when & then: 금액 한도 초과 송금은 TRANSFER_AMOUNT_LIMIT_EXCEEDED 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 100_001L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -204,13 +232,16 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("PROCESSING 상태의 기존 요청이면 REQUEST_ALREADY_PROCESSING을 반환한다")
     void rejectsExistingProcessingRequestWithApiConflict() {
+        // given: 같은 멱등성 키로 이미 PROCESSING 상태인 요청이 존재하도록 준비한다.
         TransferRequest existingRequest = transferRequest(31L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.PROCESSING);
 
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
                 .thenReturn(Optional.of(existingRequest));
 
+        // when & then: 진행 중인 요청을 같은 키로 다시 호출하면 REQUEST_ALREADY_PROCESSING 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -218,7 +249,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("COMPLETED 상태의 기존 요청이면 저장된 송금 이력으로 재응답한다")
     void returnsCompletedReplayResultFromPersistedTransferHistory() {
+        // given: 같은 멱등성 키의 완료 요청과 연결된 송금 이력이 존재하도록 준비한다.
         TransferRequest existingRequest = transferRequest(33L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.COMPLETED);
         Transfer completedTransfer = transfer(501L, existingRequest, 1000L,
@@ -228,8 +261,10 @@ class TransferServiceTest {
                 .thenReturn(Optional.of(existingRequest));
         when(transferRepository.findByTransferRequestId(33L)).thenReturn(Optional.of(completedTransfer));
 
+        // when: 동일한 송금 요청을 같은 멱등성 키로 다시 호출한다.
         TransferResult result = transferService.transfer(1L, 2L, 1000L, "idem-key");
 
+        // then: COMPLETED_REPLAY 결과와 기존 송금 이력 정보가 반환된다.
         assertThat(result.resultType()).isEqualTo(TransferResultType.COMPLETED_REPLAY);
         assertThat(result.transferId()).isEqualTo(501L);
         assertThat(result.receiverUserId()).isEqualTo(2L);
@@ -242,13 +277,16 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("FAILED 상태의 기존 요청이면 REQUEST_ALREADY_FAILED를 반환한다")
     void rejectsExistingFailedRequestWithApiConflict() {
+        // given: 같은 멱등성 키로 이미 FAILED 상태인 요청이 존재하도록 준비한다.
         TransferRequest existingRequest = transferRequest(32L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.FAILED);
 
         when(transferRequestRepository.findByUserIdAndIdempotencyKey(1L, "idem-key"))
                 .thenReturn(Optional.of(existingRequest));
 
+        // when & then: 실패한 요청을 같은 키로 다시 호출하면 REQUEST_ALREADY_FAILED 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -256,7 +294,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("완료 요청에 송금 이력이 없으면 INTERNAL_SERVER_ERROR를 반환한다")
     void throwsInternalServerErrorWhenCompletedRequestHasNoPersistedTransferHistory() {
+        // given: COMPLETED 상태 요청은 있지만 연결된 송금 이력이 없는 비정상 상태를 준비한다.
         TransferRequest existingRequest = transferRequest(34L, 1L, 2L, 1000L, "idem-key",
                 TransferRequestStatus.COMPLETED);
 
@@ -264,6 +304,7 @@ class TransferServiceTest {
                 .thenReturn(Optional.of(existingRequest));
         when(transferRepository.findByTransferRequestId(34L)).thenReturn(Optional.empty());
 
+        // when & then: 완료 이력 재응답에 필요한 송금 이력이 없으면 INTERNAL_SERVER_ERROR 예외가 발생한다.
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
                 .isInstanceOf(ApiException.class)
                 .extracting("errorCode")
@@ -271,7 +312,9 @@ class TransferServiceTest {
     }
 
     @Test
+    @DisplayName("송금 본체 실행이 실패하면 요청을 FAILED로 후처리한다")
     void marksTransferRequestAsFailedWhenExecutionThrowsException() {
+        // given: 신규 요청 생성까지는 성공하지만 송금 본체 실행 중 비즈니스 예외가 발생하도록 준비한다.
         User sender = userReference(1L);
         User receiver = userReference(2L);
         ApiException executionException = new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
@@ -284,6 +327,7 @@ class TransferServiceTest {
                 .thenAnswer(invocation -> invocation.getArgument(0));
         when(transferExecutionService.execute(any(TransferRequest.class))).thenThrow(executionException);
 
+        // when & then: 본체 실행 예외는 그대로 전파되고 실패 후처리가 호출된다.
         assertThatThrownBy(() -> transferService.transfer(1L, 2L, 1000L, "idem-key"))
                 .isSameAs(executionException);
 

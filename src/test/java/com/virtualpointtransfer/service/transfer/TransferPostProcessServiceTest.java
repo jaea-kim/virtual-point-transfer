@@ -8,6 +8,7 @@ import static org.mockito.Mockito.verify;
 import java.time.LocalDateTime;
 
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
@@ -40,11 +41,15 @@ class TransferPostProcessServiceTest {
     }
 
     @Test
+    @DisplayName("송금 성공 후 요청 상태를 COMPLETED로 저장한다")
     void marksTransferRequestAsCompletedOnSuccess() {
+        // given: PROCESSING 상태의 송금 요청을 준비한다.
         TransferRequest transferRequest = transferRequest(10L, TransferRequestStatus.PROCESSING);
 
+        // when: 성공 후처리를 수행한다.
         transferPostProcessService.complete(transferRequest);
 
+        // then: 요청 상태는 COMPLETED로 바뀌고 실패 이력 저장은 호출되지 않는다.
         assertThat(transferRequest.getStatus()).isEqualTo(TransferRequestStatus.COMPLETED);
         verify(transferRequestRepository).save(transferRequest);
         verify(transferFailureHistoryService, never()).saveFailureHistory(org.mockito.ArgumentMatchers.any(),
@@ -52,39 +57,51 @@ class TransferPostProcessServiceTest {
     }
 
     @Test
+    @DisplayName("송금 실패 후 요청 상태를 FAILED로 저장하고 실패 이력을 남긴다")
     void marksTransferRequestAsFailedAndDelegatesFailureHistorySave() {
+        // given: PROCESSING 상태의 송금 요청과 비즈니스 실패 예외를 준비한다.
         TransferRequest transferRequest = transferRequest(11L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
 
+        // when: 실패 후처리를 수행한다.
         transferPostProcessService.fail(transferRequest, exception);
 
+        // then: 요청 상태는 FAILED로 바뀌고 실패 이력 저장이 위임된다.
         assertThat(transferRequest.getStatus()).isEqualTo(TransferRequestStatus.FAILED);
         verify(transferRequestRepository).save(transferRequest);
         verify(transferFailureHistoryService).saveFailureHistory(transferRequest, exception);
     }
 
     @Test
+    @DisplayName("FAILED 상태 저장에 실패해도 실패 이력 저장은 계속 시도한다")
     void stillSavesFailureHistoryWhenFailedStatusUpdateFails() {
+        // given: 상태 저장 중 예외가 발생하는 송금 요청과 실패 예외를 준비한다.
         TransferRequest transferRequest = transferRequest(12L, TransferRequestStatus.PROCESSING);
         ApiException exception = new ApiException(ErrorCode.INSUFFICIENT_BALANCE);
         doThrow(new IllegalStateException("status update failed"))
                 .when(transferRequestRepository).save(transferRequest);
 
+        // when: 실패 후처리를 수행한다.
         transferPostProcessService.fail(transferRequest, exception);
 
+        // then: 상태는 FAILED로 변경되고 실패 이력 저장은 여전히 호출된다.
         assertThat(transferRequest.getStatus()).isEqualTo(TransferRequestStatus.FAILED);
         verify(transferRequestRepository).save(transferRequest);
         verify(transferFailureHistoryService).saveFailureHistory(transferRequest, exception);
     }
 
     @Test
+    @DisplayName("COMPLETED 상태 저장에 실패해도 예외를 외부로 던지지 않는다")
     void swallowsCompletedStatusUpdateFailure() {
+        // given: 성공 상태 저장 중 예외가 발생하는 송금 요청을 준비한다.
         TransferRequest transferRequest = transferRequest(13L, TransferRequestStatus.PROCESSING);
         doThrow(new IllegalStateException("status update failed"))
                 .when(transferRequestRepository).save(transferRequest);
 
+        // when: 성공 후처리를 수행한다.
         transferPostProcessService.complete(transferRequest);
 
+        // then: 상태는 COMPLETED로 바뀌고 저장 실패 예외는 외부로 전파되지 않는다.
         assertThat(transferRequest.getStatus()).isEqualTo(TransferRequestStatus.COMPLETED);
         verify(transferRequestRepository).save(transferRequest);
     }
